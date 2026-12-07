@@ -23,7 +23,7 @@ flowchart LR
   Backend -. optional .-> LLM[External LLM API]
 ```
 
-See [docs/architecture.md](docs/architecture.md), [docs/api.md](docs/api.md), and [docs/nccu-rag-knowledge.md](docs/nccu-rag-knowledge.md).
+See [docs/architecture.md](docs/architecture.md), [docs/api.md](docs/api.md), [OpenAPI 3.1 spec](docs/openapi.yaml), and [docs/nccu-rag-knowledge.md](docs/nccu-rag-knowledge.md).
 
 ## Repository Structure
 
