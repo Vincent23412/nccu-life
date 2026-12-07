@@ -1,7 +1,14 @@
 import { Router } from 'express';
-import { gameController as c } from '../controllers/gameController.js';
-const router=Router();
-router.post('/',c.create); router.get('/',c.list); router.get('/:gameId',c.get); router.delete('/:gameId',c.delete);
-router.get('/:gameId/actions',c.actions); router.post('/:gameId/actions',c.act);
-router.get('/:gameId/events/current',c.currentEvent); router.get('/:gameId/events',c.events); router.post('/:gameId/events/:eventId/choices',c.choose);
+import { gameController } from '../controllers/gameController.js';
+import eventRoutes from './eventRoutes.js';
+
+const router = Router();
+router.post('/', gameController.create);
+router.get('/', gameController.list);
+router.get('/:gameId', gameController.get);
+router.delete('/:gameId', gameController.delete);
+router.get('/:gameId/actions', gameController.actions);
+router.post('/:gameId/actions', gameController.act);
+router.use('/:gameId/events', eventRoutes);
+
 export default router;

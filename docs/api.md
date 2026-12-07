@@ -154,7 +154,7 @@
 | 欄位 | 型別 | 必填 | 說明 |
 |---|---|---:|---|
 | `playerName` | string | 是 | 玩家角色名稱；目前不限制科系選項 |
-| `major` | string | 否 | 科系文字；未提供時為 `未選擇` |
+| `major` | string | 否 | 科系文字；未提供時為 `未選擇`。提供非字串會回傳驗證錯誤 |
 
 **成功 — `201 Created`**
 
@@ -299,8 +299,11 @@
 
 **錯誤**
 
+- `400 VALIDATION_ERROR`：缺少 `actionId`、內容為空，或不是字串。
 - `400 INVALID_ACTION`：`actionId` 不在目前可用行動中。
 - `404 GAME_NOT_FOUND`：`gameId` 不存在。
+
+Controller 會先確認遊戲存在，再驗證 `actionId`，因此不存在的遊戲會先回傳 404。
 
 ```json
 {
@@ -364,14 +367,14 @@
 
 **錯誤**
 
-- `400 VALIDATION_ERROR`：缺少或未提供 `choiceId`。
-- `404 GAME_NOT_FOUND`：遊戲不存在（若 `choiceId` 缺漏，會先回傳 400）。
+- `400 VALIDATION_ERROR`：`choiceId` 缺少、空白或不是字串。
+- `404 GAME_NOT_FOUND`：遊戲不存在；Controller 會先檢查遊戲，再驗證 `choiceId`。
 
 ## 錯誤代碼
 
 | HTTP 狀態 | Code | 情況 |
 |---:|---|---|
-| 400 | `VALIDATION_ERROR` | 建立遊戲缺少玩家名稱，或劇情選擇缺少 `choiceId` |
+| 400 | `VALIDATION_ERROR` | 建立遊戲欄位錯誤，或行動／劇情選擇缺少有效 ID |
 | 400 | `INVALID_ACTION` | 行動 ID 不存在 |
 | 404 | `GAME_NOT_FOUND` | `gameId` 不存在 |
 | 404 | `ROUTE_NOT_FOUND` | API 路徑不存在 |
