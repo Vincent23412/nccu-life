@@ -23,7 +23,7 @@ flowchart LR
   Backend -. optional .-> LLM[External LLM API]
 ```
 
-See [docs/architecture.md](docs/architecture.md) and [docs/api.md](docs/api.md).
+See [docs/architecture.md](docs/architecture.md), [docs/api.md](docs/api.md), and [docs/nccu-rag-knowledge.md](docs/nccu-rag-knowledge.md).
 
 ## Repository Structure
 
@@ -32,7 +32,7 @@ frontend/                 Vite app and API client
 backend/src/               Express routes, controllers, services, repository, config, middleware
 backend/scripts/           Knowledge and embedding seed scripts
 database/init/             PostgreSQL initialization schema
-database/seeds/knowledge/  Six JSON seed files (51 records)
+database/seeds/knowledge/  18 JSON files (108 records, including 57 campus culture entries)
 nginx/                     API reverse proxy
 docs/                      Architecture and API reference
 docker-compose.yml         Nginx, backend, PostgreSQL, Redis
@@ -85,7 +85,7 @@ The `pgvector/pgvector:pg16` image runs `database/init/001_schema.sql` on first 
 
 ## Knowledge Seeding and Embeddings
 
-The six category JSON files contain 53 entries. Entries distinguish source-backed campus facts (`verified: true`, official URL) from unverified common-life scenarios or fictional framing (`verified: false`). No embedding vectors are fabricated.
+The knowledge files contain 108 entries. In addition to the original campus, academic, and life seeds, 57 campus history, buildings, urban legends, rumors, student language, dormitory, food, transportation, academic culture, events, animal, and anecdote entries are grouped into 12 topic files. Source URLs and credibility metadata are retained. Unverified folklore is marked for story use and must not be stated as confirmed fact. See [the knowledge base notes](docs/nccu-rag-knowledge.md). No embedding vectors are fabricated.
 
 ```sh
 docker compose exec backend npm run seed:knowledge
@@ -97,7 +97,7 @@ To generate real embeddings, set `AI_ENABLED=true` and `OPENAI_API_KEY` in `.env
 docker compose exec backend npm run seed:embeddings
 ```
 
-The knowledge import is idempotent by document ID and separately upserts chunks. Re-run the import after changing a seed. Vector search is implemented in `ragService` and only includes non-null embeddings.
+The knowledge import is idempotent by document ID and separately upserts chunks. Re-run the import after changing a seed. Vector search is implemented in `ragService` and only includes non-null embeddings. Without an OpenAI key, documents and chunks are available in PostgreSQL but vector search will skip them until real embeddings are generated.
 
 ## API
 
