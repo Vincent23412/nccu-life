@@ -1,6 +1,6 @@
-# University Student Simulator — Phase 1
+# University Student Simulator — Phase 2
 
-以國立政治大學校園生活為背景的單體式大學生模擬器基礎架構。此階段提供可啟動的前後端、資料庫與快取服務、Mock 遊戲 API、知識匯入和可選的 OpenAI 敘事／Embedding 連接。遊戲存檔目前存在記憶體中，重新啟動 Backend 後會清除；完整遊戲規則尚未實作。
+以國立政治大學校園生活為背景的大學生模擬器。Phase 2 提供 PostgreSQL 持久化存檔、回合行動與時間推進、狀態數值、條件事件和事件選擇流程，以及可遊玩的前端主循環。知識匯入和可選的 OpenAI 敘事／Embedding 連接仍保留。
 
 ## Technology Stack
 
@@ -77,11 +77,11 @@ Open <http://localhost:5173>. Nginx API entry point is <http://localhost:8080/ap
 | `EMBEDDING_DIMENSIONS` | `1536` | Must match the database vector schema and index |
 | `AI_ENABLED` | `false` | Prevents paid API calls by default |
 
-Without an API key the app still starts, game API uses mock data, and original knowledge can be imported. Embedding generation requires `AI_ENABLED=true` and a valid key. It is an explicit command, never a Compose startup action.
+Without an API key the app still starts and the game engine runs with local rules; original knowledge can be imported. Embedding generation requires `AI_ENABLED=true` and a valid key. It is an explicit command, never a Compose startup action.
 
 ## Database Initialization
 
-The `pgvector/pgvector:pg16` image runs `database/init/001_schema.sql` on first initialization. It creates `vector`, game tables, knowledge tables, indexes, and a cosine-similarity HNSW index. Health checks query PostgreSQL and Redis. Schema is intentionally a starting point; game APIs do not yet persist into these tables.
+The `pgvector/pgvector:pg16` image runs `database/init/001_schema.sql` on first initialization. At each backend startup, the migration runner applies any unapplied SQL files in `database/migrations/` in filename order and records them in `schema_migrations`. Migration `002_core_game_engine.sql` adds the game version, academic year, event resolution metadata, and idempotent action history. Health checks query PostgreSQL and Redis. Existing knowledge tables and records are retained.
 
 ## Knowledge Seeding and Embeddings
 
@@ -101,21 +101,33 @@ The knowledge import is idempotent by document ID and separately upserts chunks.
 
 ## API
 
-See [docs/api.md](docs/api.md) for endpoint payloads, response shapes, error format, and mock limitations. Health checks actual database and Redis connections. Game creation, actions, and events use a process-local mock store; no authentication is implemented.
+See [docs/api.md](docs/api.md) and [OpenAPI 3.1 spec](docs/openapi.yaml) for endpoint payloads, response shapes, and errors. Game creation, actions, and event choices persist in PostgreSQL. Actions accept an optional `Idempotency-Key` header for safe retries. No authentication is implemented.
+
+Run the rule-engine tests from the repository root:
+
+```sh
+npm --workspace backend test
+```
+
+With Compose running, run persistence/concurrency integration tests:
+
+```sh
+docker compose exec backend npm run test:integration
+```
 
 ## Redis Plan
 
-Redis uses AOF persistence (`appendonly yes`, `appendfsync everysec`) and a named volume. `cacheService` supports JSON `get`, TTL-aware `set`, `delete`, and health. Reserved key patterns: `game:{gameId}:state`, `game:{gameId}:actions`, `game:{gameId}:event`, and `lock:game:{gameId}`. PostgreSQL remains the planned source of truth; cache invalidation and distributed locking are not implemented.
+Redis uses AOF persistence (`appendonly yes`, `appendfsync everysec`) and a named volume. `cacheService` supports JSON `get`, TTL-aware `set`, `delete`, and health. Phase 2 reads and writes game state directly in PostgreSQL; a Redis game-state cache and distributed locks are not used. Per-game PostgreSQL row locks serialize actions and choices.
 
 ## Troubleshooting
 
 - **Vite cannot reach API:** check that `docker compose ps` shows Nginx/backend healthy and that port 8080 is free.
 - **Backend unhealthy:** inspect `docker compose logs backend postgres redis`; database/Redis readiness is required before backend startup.
-- **Schema changes do not appear:** initialization SQL only runs on an empty database volume. Apply migrations manually or deliberately reset disposable data.
+- **Schema changes do not appear:** check backend logs for migration errors. Migrations run at backend startup; initialization SQL only runs on an empty database volume.
 - **Port conflict:** change `NGINX_PORT` in `.env`, then restart Compose.
 - **No AI response:** expected while `AI_ENABLED=false`; configure the backend key and set true only when you want API usage.
 - **Embedding dimension mismatch:** schema is `vector(1536)`. Change the SQL vector dimension and HNSW index in a coordinated migration before changing the environment variable.
 
 ## Current Scope and Next Phase
 
-Not implemented: login, persistent game CRUD, complete event/choice engine, time or stat transitions, full Cache-Aside invalidation, automated RAG-to-AI gameplay orchestration, and production deployment. Suggested next step: persist games and events to PostgreSQL with migrations and repository integration, then add API-level integration coverage for the game flow.
+Not implemented: login, multiplayer, automated RAG-to-AI gameplay orchestration, Redis Cache-Aside behavior, and production deployment. Game content and action/event rules are currently local configuration; they can be expanded without changing the persistence model.

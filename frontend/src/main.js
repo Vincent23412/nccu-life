@@ -1,14 +1,212 @@
 import { api } from './api.js';
 import './style.css';
-const start=document.querySelector('#start-screen'), screen=document.querySelector('#game-screen'), form=document.querySelector('#new-game-form'), error=document.querySelector('#start-error');
-const labels={money:'金錢',energy:'體力',stress:'壓力',happiness:'快樂',academic:'課業',social:'社交',credits:'學分'};
-function esc(value=''){return String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
-async function render(id) {
-  const [game,actions,events,current]=await Promise.all([api.getGame(id),api.getActions(id),api.getEvents(id),api.getCurrentEvent(id)]);
-  start.hidden=true; screen.hidden=false;
-  screen.innerHTML=`<div class="game-top"><div><div class="eyebrow">${esc(game.state.semester)} · 第 ${game.state.week} 週</div><h2>嗨，${esc(game.player.name)}</h2><p>${esc(game.player.major)}　／　${esc(game.state.period)}　／　${esc(game.state.location)}</p></div><button id="new-game" class="quiet">返回首頁</button></div><div class="stats">${Object.entries(labels).map(([key,label])=>`<div class="stat"><span>${label}</span><b>${esc(game.state[key])}${key==='money'?' 元':''}</b></div>`).join('')}</div><article class="story"><div class="eyebrow">CURRENT STORY</div><h3>${esc(current.title)}</h3><p>${esc(current.description)}</p></article><div class="columns"><section class="panel"><h3>接下來要做什麼？</h3><div class="actions">${actions.map(a=>`<button class="action" data-action="${esc(a.id)}"><b>${esc(a.label)}</b><small>${esc(a.description)}</small></button>`).join('')}</div></section><section class="panel"><h3>最近發生</h3><div class="history">${events.length?events.map(e=>`<article><b>${esc(e.title)}</b><p>${esc(e.description)}</p></article>`).join(''):'<p class="muted">故事才剛開始。</p>'}</div></section></div><p class="muted note">目前為 Phase 1 示範流程，角色數值與時間尚未依行動變化。</p>`;
-  document.querySelector('#new-game').onclick=()=>{localStorage.removeItem('gameId');screen.hidden=true;start.hidden=false;};
-  screen.querySelectorAll('[data-action]').forEach(button=>button.onclick=async()=>{button.disabled=true;try{await api.act(id,button.dataset.action);await render(id);}catch(e){alert(e.message);}finally{button.disabled=false;}});
+
+const start = document.querySelector('#start-screen');
+const screen = document.querySelector('#game-screen');
+const form = document.querySelector('#new-game-form');
+const startError = document.querySelector('#start-error');
+const savedGames = document.querySelector('#saved-games');
+const refreshGamesButton = document.querySelector('#refresh-games');
+const labels = { money: '金錢', energy: '體力', stress: '壓力', happiness: '快樂', academic: '課業', social: '社交', credits: '學分' };
+const days = ['星期一', '星期二', '星期三', '星期四', '星期五', '星期六', '星期日'];
+let busy = false;
+let actionError = '';
+let latestChanges = null;
+
+function esc(value = '') {
+  return String(value).replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
 }
-form.addEventListener('submit',async event=>{event.preventDefault();error.textContent='';const data=Object.fromEntries(new FormData(form));try{const game=await api.createGame(data);localStorage.setItem('gameId',game.gameId);await render(game.gameId);}catch(e){error.textContent=e.message;}});
-const saved=localStorage.getItem('gameId');if(saved)render(saved).catch(()=>{localStorage.removeItem('gameId');});
+
+function renderChanges(changes) {
+  if (!changes || !Object.keys(changes).length) return '';
+  const rows = Object.entries(changes).map(([key, value]) => {
+    if (key === 'time') return `<li>時間：${esc(value.from.semester)} 第 ${value.from.week} 週 ${esc(days[value.from.day - 1])} ${esc(value.from.period)} → ${esc(value.to.semester)} 第 ${value.to.week} 週 ${esc(days[value.to.day - 1])} ${esc(value.to.period)}</li>`;
+    if (key === 'location') return `<li>位置：${esc(value.from)} → ${esc(value.to)}</li>`;
+    const label = labels[key] || key;
+    const suffix = key === 'money' ? ' 元' : '';
+    return `<li>${label}：${value > 0 ? '+' : ''}${value}${suffix}</li>`;
+  }).join('');
+  return `<aside class="change-card"><b>本次變化</b><ul>${rows}</ul></aside>`;
+}
+
+function eventMarkup(event) {
+  if (!event) return '<article class="story"><div class="eyebrow">CAMPUS LIFE</div><h3>新的一天開始了</h3><p>選一個行動，看看今天會遇到什麼。</p></article>';
+  return `<article class="story ${event.status === 'pending' ? 'story-pending' : ''}"><div class="eyebrow">${event.status === 'pending' ? 'EVENT · 待處理' : esc(event.category || 'STORY')}</div><h3>${esc(event.title)}</h3><p>${esc(event.description)}</p>${event.status === 'resolved' && event.choiceId ? `<small class="muted-light">已選擇：${esc(event.choiceId)}</small>` : ''}</article>`;
+}
+
+function renderGame(game) {
+  start.hidden = true;
+  screen.hidden = false;
+  const { state, player } = game;
+  const current = game.pendingEvent || game.currentEvent;
+  const weekday = days[state.day - 1] || `第 ${state.day} 日`;
+  const actions = game.availableActions || [];
+  const pending = game.pendingEvent;
+  const actionContent = pending
+    ? `<p class="muted">請先處理目前事件，再繼續其他行動。</p>`
+    : actions.length
+      ? `<div class="actions">${actions.map((action) => `<button class="action" data-action="${esc(action.id)}" ${busy ? 'disabled' : ''}><b>${esc(action.label)}</b><small>${esc(action.description)}</small><small class="action-meta">${esc(action.periods.join(' · '))} · 消耗 1 時段</small></button>`).join('')}</div>`
+      : '<p class="muted">目前沒有符合條件的行動。可以稍後再試或選擇休息。</p>';
+  const choiceContent = pending?.choices?.length
+    ? `<div class="choices">${pending.choices.map((choice) => `<button class="choice" data-choice="${esc(choice.id)}" ${busy || !choice.available ? 'disabled' : ''}><b>${esc(choice.label)}</b><small>${esc(choice.description)}</small>${!choice.available ? '<small class="choice-unavailable">目前資源不足</small>' : ''}</button>`).join('')}</div>`
+    : '';
+  const historyItems = (game.actionHistory || []).slice(0, 8).map((item) => `<article class="history-item"><b>${esc(item.actionName)}</b><span>${esc(item.periodBefore)} → ${esc(item.periodAfter)}</span></article>`).join('');
+  const eventItems = (game.events || []).slice(0, 8).map((item) => `<article class="history-item"><b>${esc(item.title)}</b><span>${item.status === 'pending' ? '待處理' : '已完成'}</span></article>`).join('');
+
+  screen.innerHTML = `
+    <div class="game-top">
+      <div><div class="eyebrow">${esc(state.semester)} · 第 ${state.week} 週 · ${esc(weekday)} · ${esc(state.period)}</div><h2>嗨，${esc(player.name)}</h2><p>${esc(player.department)} · 大${player.academicYear}　／　${esc(state.location)}</p></div>
+      <div class="game-controls"><button id="refresh-game" class="quiet" ${busy ? 'disabled' : ''}>更新狀態</button><button id="delete-game" class="danger-quiet" ${busy ? 'disabled' : ''}>刪除存檔</button></div>
+    </div>
+    <div class="stats">${Object.entries(labels).map(([key, label]) => `<div class="stat"><span>${label}</span><b>${esc(state[key])}${key === 'money' ? ' 元' : ''}</b></div>`).join('')}</div>
+    ${renderChanges(latestChanges)}
+    ${eventMarkup(current)}
+    ${actionError ? `<p class="error action-error">${esc(actionError)}</p>` : ''}
+    <div class="columns">
+      <section class="panel"><h3>${pending ? '選擇如何回應' : '接下來要做什麼？'}</h3>${pending ? choiceContent : actionContent}</section>
+      <section class="panel"><div class="section-heading"><h3>最近發生</h3><button id="back-home" class="quiet" ${busy ? 'disabled' : ''}>存檔列表</button></div><div class="history">${eventItems || '<p class="muted">目前還沒有事件紀錄。</p>'}</div><h3 class="subheading">行動紀錄</h3><div class="history">${historyItems || '<p class="muted">今天還沒有執行行動。</p>'}</div></section>
+    </div>
+    <p class="muted note">遊戲進度已儲存於 PostgreSQL。事件結果由遊戲規則處理，時間與數值由後端管理。</p>`;
+
+  document.querySelector('#refresh-game').onclick = () => loadGame(game.gameId);
+  document.querySelector('#delete-game').onclick = () => deleteGame(game.gameId);
+  document.querySelector('#back-home').onclick = showStart;
+  screen.querySelectorAll('[data-action]').forEach((button) => {
+    button.onclick = () => runAction(game.gameId, button.dataset.action);
+  });
+  screen.querySelectorAll('[data-choice]').forEach((button) => {
+    button.onclick = () => chooseEvent(game.gameId, pending.id, button.dataset.choice);
+  });
+}
+
+async function loadGame(id) {
+  if (busy) return;
+  busy = true;
+  actionError = '';
+  screen.setAttribute('aria-busy', 'true');
+  let game = null;
+  try {
+    game = await api.getGame(id);
+    localStorage.setItem('gameId', game.gameId);
+  } catch (error) {
+    localStorage.removeItem('gameId');
+    showStart();
+    startError.textContent = error.message;
+    await loadSavedGames();
+  } finally {
+    busy = false;
+    screen.removeAttribute('aria-busy');
+  }
+  if (game) renderGame(game);
+}
+
+async function withBusy(operation) {
+  if (busy) return;
+  busy = true;
+  actionError = '';
+  renderBusyState();
+  try { await operation(); }
+  catch (error) { actionError = error.message; }
+  finally { busy = false; }
+}
+
+function renderBusyState() {
+  screen.querySelectorAll('button').forEach((button) => { button.disabled = true; });
+  const active = document.createElement('p');
+  active.className = 'muted loading-message';
+  active.textContent = '正在儲存遊戲進度…';
+  screen.prepend(active);
+}
+
+async function runAction(gameId, actionId) {
+  let updatedGame = null;
+  await withBusy(async () => {
+    const idempotencyKey = crypto.randomUUID();
+    const result = await api.act(gameId, actionId, idempotencyKey);
+    latestChanges = result.changes;
+    updatedGame = result.game;
+  });
+  if (!updatedGame) {
+    const message = actionError;
+    try { updatedGame = await api.getGame(gameId); } catch {}
+    actionError = message;
+  }
+  if (updatedGame) renderGame(updatedGame);
+}
+
+async function chooseEvent(gameId, eventId, choiceId) {
+  let updatedGame = null;
+  await withBusy(async () => {
+    const result = await api.choose(gameId, eventId, choiceId);
+    latestChanges = result.changes;
+    updatedGame = result.game;
+  });
+  if (!updatedGame) {
+    const message = actionError;
+    try { updatedGame = await api.getGame(gameId); } catch {}
+    actionError = message;
+  }
+  if (updatedGame) renderGame(updatedGame);
+}
+
+async function deleteGame(gameId) {
+  await withBusy(async () => {
+    await api.deleteGame(gameId);
+    localStorage.removeItem('gameId');
+    latestChanges = null;
+    showStart();
+    await loadSavedGames();
+  });
+}
+
+function showStart() {
+  screen.hidden = true;
+  start.hidden = false;
+  actionError = '';
+}
+
+async function loadSavedGames() {
+  savedGames.innerHTML = '<p class="muted">載入存檔中…</p>';
+  try {
+    const games = await api.listGames();
+    savedGames.innerHTML = games.length
+      ? games.map((game) => `<button class="saved-game" data-game="${esc(game.gameId)}"><b>${esc(game.player.name)}</b><span>${esc(game.player.department)} · 大${game.player.academicYear}</span><small>${esc(game.state.semester)} 第 ${game.state.week} 週 · ${esc(game.state.period)}</small></button>`).join('')
+      : '<p class="muted">還沒有存檔，建立角色開始遊戲吧。</p>';
+    savedGames.querySelectorAll('[data-game]').forEach((button) => { button.onclick = () => loadGame(button.dataset.game); });
+  } catch (error) {
+    savedGames.innerHTML = `<p class="error">無法載入存檔：${esc(error.message)}</p>`;
+  }
+}
+
+form.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  if (busy) return;
+  startError.textContent = '';
+  const body = Object.fromEntries(new FormData(form));
+  body.academicYear = Number(body.academicYear);
+  busy = true;
+  const submit = form.querySelector('button');
+  submit.disabled = true;
+  submit.textContent = '正在建立存檔…';
+  try {
+    const game = await api.createGame(body);
+    localStorage.setItem('gameId', game.gameId);
+    latestChanges = null;
+    busy = false;
+    renderGame(game);
+  } catch (error) {
+    startError.textContent = error.message;
+  } finally {
+    busy = false;
+    submit.disabled = false;
+    submit.innerHTML = '開始新遊戲 <span>→</span>';
+  }
+});
+
+refreshGamesButton.onclick = loadSavedGames;
+async function initialize() {
+  await loadSavedGames();
+  const savedId = localStorage.getItem('gameId');
+  if (savedId) await loadGame(savedId);
+}
+initialize();

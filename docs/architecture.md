@@ -1,26 +1,44 @@
 # Architecture
 
-A modular monolith runs one Express process. Vite runs on the host; its `/api` proxy reaches Nginx on port 8080, and Nginx forwards API traffic to the backend on the Compose network. PostgreSQL and Redis have no published host ports. PostgreSQL is the source of truth for future persistence; Redis is a cache only. Current game endpoints use an in-memory repository to keep the API usable before game persistence is implemented.
+The application is a modular monolith. Vite runs on the host; its `/api` proxy reaches Nginx on port 8080, and Nginx forwards API requests to the Express backend on the Compose network. PostgreSQL stores game state, event history, and action history. Redis remains available for cache and health checks but is not part of game correctness.
 
 ```mermaid
 flowchart LR
   Browser --> Vite[Frontend / Vite :5173]
   Vite -->|/api proxy| Nginx[Nginx :8080]
-  Nginx --> Backend[Express modular monolith :3000]
+  Nginx --> Backend[Express :3000]
   Backend --> PostgreSQL[(PostgreSQL + pgvector)]
-  Backend --> Redis[(Redis AOF)]
+  Backend --> Redis[(Redis AOF / health)]
   Backend -. optional, AI_ENABLED .-> LLM[External LLM / Embedding API]
   Seed[Knowledge seed scripts] --> PostgreSQL
 ```
 
-Backend modules separate routes, controllers, services, repositories, config, and middleware. The AI service returns mock story text unless explicitly enabled and configured. It never writes game state. RAG retrieval only searches chunks with non-null embeddings. The database vector column and HNSW index are fixed at 1536 dimensions; changing the embedding dimension requires a coordinated schema/index migration.
+## Game action flow
+
+`gameRoutes` and nested `eventRoutes` validate route identifiers and delegate to controllers. Controllers validate the HTTP payload and shape response envelopes. `gameService` owns gameplay orchestration; pure rule functions in `gameEngine` validate action requirements, calculate effects, advance the calendar, and select eligible events. `gameRepository` owns SQL and transaction boundaries.
+
+An action runs in one PostgreSQL transaction:
+
+1. Lock the game row with `SELECT ... FOR UPDATE`, serializing mutations for that game.
+2. Check the optional `Idempotency-Key`; return the saved result if this request already committed.
+3. Load the current state, validate the action against resources, location, and period, then apply effects and advance time.
+4. Persist the state, academic year, and game version; insert action history and any triggered event.
+5. Save the response snapshot on the action-history row and commit.
+
+Event choices follow the same game lock, then lock the event row. A choice must belong to that game, remain pending, and meet its current resource requirements. Applying the choice changes state without consuming another period; resolving the event and updating state happen in the same transaction. A second attempt to resolve the same event returns a conflict.
+
+## Persistence and migrations
+
+`database/init/001_schema.sql` initializes a fresh PostgreSQL volume with extensions and the base game and knowledge tables. On startup, `backend/src/config/migrate.js` applies sorted files from `database/migrations/` once, recording completed names in `schema_migrations`. Migration `002_core_game_engine.sql` extends existing tables and adds durable action history and idempotency support. It preserves the knowledge corpus.
+
+The game state is PostgreSQL's source of truth. The game repository loads the state, pending/latest event, and recent action history for API responses. Database constraints enforce numeric bounds in addition to service-level validation. Redis caching and distributed locks are not currently used for game state.
 
 ## Controller responsibilities
 
-- `gameController` handles game creation, listing, lookup, deletion, action listing, and action submission. It validates HTTP input, selects status codes, and shapes the common JSON response envelope.
-- `eventController` handles event history, current-event lookup, and choice submission. It checks that a game exists and validates the choice payload before calling `eventService`.
-- `healthController` checks PostgreSQL and Redis directly, returning `200` when both checks pass and `503` otherwise.
-- Controllers pass game or event operations to services. The game/event services use an in-memory repository in Phase 1; controllers do not perform SQL, Redis, AI, or game-stat calculations.
-- `eventRoutes` is mounted under `/games/:gameId/events` with Express `mergeParams`, so event handlers receive the parent `gameId` and route-specific `eventId`.
+- `gameController` handles game CRUD, available actions, and action submissions. It validates request data, reads `Idempotency-Key`, and maps service results to HTTP responses.
+- `eventController` handles event history, current event, and choice submissions.
+- `healthController` checks PostgreSQL and Redis and returns `503` if a dependency check fails.
+- Controllers do not issue SQL or calculate gameplay effects; those responsibilities belong to repository and engine/service layers.
+- `eventRoutes` is mounted under `/games/:gameId/events` with Express `mergeParams`, so handlers receive parent `gameId` and route `eventId`.
 
-`database/init/001_schema.sql` runs on first PostgreSQL volume initialization. To rerun it on an existing volume, apply the SQL manually; do not remove a volume if its contents matter.
+The AI service remains optional and does not mutate game state. RAG retrieval searches chunks with non-null embeddings. The database vector column and HNSW index use 1536 dimensions; changing that requires a coordinated migration.

@@ -1,0 +1,10 @@
+export const ACTIONS = Object.freeze([
+  { id: 'attend-class', name: 'Attend Class', label: '前往上課', description: '到教室參加課程，累積學習與同儕互動。', periods: ['Morning', 'Afternoon'], requirements: { minEnergy: 5 }, effects: { energy: -10, stress: 4, academic: 5, social: 1 }, location: '綜合院館', timeCost: 1 },
+  { id: 'study', name: 'Study', label: '找地方讀書', description: '安排一段專注讀書時間。', periods: ['Morning', 'Afternoon', 'Evening', 'Night'], requirements: { minEnergy: 10 }, effects: { energy: -12, stress: 4, academic: 7, happiness: -1 }, location: '中正圖書館', timeCost: 1 },
+  { id: 'eat', name: 'Eat', label: '吃點東西', description: '用餐補充體力與心情。', periods: ['Morning', 'Afternoon', 'Evening', 'Night'], requirements: { minMoney: 120 }, effects: { money: -120, energy: 12, happiness: 4, stress: -2 }, location: '指南路', timeCost: 1 },
+  { id: 'join-club-activity', name: 'Join Club Activity', label: '參加社團活動', description: '參與社團或系隊活動，認識夥伴。', periods: ['Afternoon', 'Evening'], requirements: { minEnergy: 10 }, effects: { energy: -12, social: 8, happiness: 5, stress: -2 }, location: '風雩樓', timeCost: 1 },
+  { id: 'work-part-time', name: 'Work Part-time', label: '打工', description: '用一段時間換取生活費。', periods: ['Afternoon', 'Evening'], requirements: { minEnergy: 20 }, effects: { money: 800, energy: -20, stress: 7, happiness: -2 }, location: '校門口商圈', timeCost: 1 },
+  { id: 'exercise', name: 'Exercise', label: '運動一下', description: '活動身體，讓壓力降下來。', periods: ['Morning', 'Afternoon', 'Evening'], requirements: { minEnergy: 15 }, effects: { energy: -15, stress: -8, happiness: 6, social: 1 }, location: '校園運動設施', timeCost: 1 },
+  { id: 'sleep', name: 'Sleep', label: '回宿舍休息', description: '結束今天，恢復體力。', periods: ['Night'], requirements: {}, effects: { energy: 45, stress: -8, happiness: 3 }, location: '學生宿舍', timeCost: 1 },
+  { id: 'hang-out', name: 'Hang Out with Friends', label: '和朋友聚一聚', description: '與朋友吃飯聊天，維持生活中的連結。', periods: ['Afternoon', 'Evening'], requirements: { minEnergy: 5, minMoney: 300 }, effects: { money: -300, energy: -5, social: 10, happiness: 7, stress: -3 }, location: '指南路', timeCost: 1 }
+]);

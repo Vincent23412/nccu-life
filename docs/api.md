@@ -1,424 +1,276 @@
-# Backend REST API
+# Backend REST API — Phase 2
 
-本文件描述目前 Express Backend 實際提供的 API。正式規格另以 [OpenAPI 3.1](./openapi.yaml) 維護，可匯入 Swagger Editor、Postman 或其他 OpenAPI 工具。
+API based on the implementation in `backend/src/controllers`, `services`, `game`, and `repositories`. Machine-readable spec: [OpenAPI 3.1](./openapi.yaml).
 
-## 連線資訊
+## Connection and Response Format
 
-| 項目 | 值 |
+| Property | Value |
 |---|---|
-| 本機 Base URL | `http://localhost:8080/api` |
-| 傳輸 | HTTP + JSON (`application/json`) |
-| 字元編碼 | UTF-8 |
-| 遊戲識別 | `POST /games` 回傳的 UUID `gameId` |
-| 認證 | Phase 1 尚未實作 |
+| Local Base URL | `http://localhost:8080/api` |
+| Content type | `application/json; charset=utf-8` |
+| Game ID | UUID returned by `POST /games` |
+| Authentication | Not implemented |
 
-本機瀏覽器開發時，Vite 會把 `/api` 轉送至 Nginx；直接呼叫 API 時使用 `localhost:8080`。Backend 的 `3000` port 僅在 Docker internal network 開放。
-
-所有成功回應採以下 envelope：
+Success response:
 
 ```json
-{
-  "success": true,
-  "data": {}
-}
+{ "success": true, "data": {} }
 ```
 
-錯誤回應採以下 envelope：
+Standard error response:
 
 ```json
-{
-  "success": false,
-  "error": {
-    "code": "GAME_NOT_FOUND",
-    "message": "Game not found"
-  }
-}
+{ "success": false, "error": { "code": "GAME_NOT_FOUND", "message": "Game not found" } }
 ```
 
-## 共通資料格式
+## Game Data
 
-### Game
+`GET /games/:gameId` returns the full game object. List and create endpoints use the same field names where applicable.
 
 ```json
 {
-  "gameId": "15a204c3-45eb-4386-adb0-19d47e95d49f",
+  "gameId": "6bd2ee1b-8427-4e68-beb1-62175a6068e3",
+  "version": 0,
   "player": {
     "name": "小明",
-    "major": "政治系"
+    "department": "政治系",
+    "major": "政治系",
+    "academicYear": 1
   },
   "state": {
-    "money": 5000,
-    "energy": 80,
+    "money": 10000,
+    "energy": 100,
     "stress": 20,
-    "happiness": 65,
+    "happiness": 70,
     "academic": 50,
-    "social": 40,
+    "social": 30,
     "credits": 0,
-    "semester": "大一上",
+    "semester": "第一學期",
     "week": 1,
     "day": 1,
-    "period": "早晨",
+    "period": "Morning",
     "location": "指南宮校門"
   },
-  "currentEvent": {
-    "id": "welcome",
-    "title": "政大生活第一天",
-    "description": "新學期開始了，山城裡有許多新鮮事等著你探索。"
-  },
+  "currentEvent": null,
+  "pendingEvent": null,
   "events": [],
-  "actions": [
-    { "id": "attend-class", "label": "前往上課", "description": "依照課表前往教室" },
-    { "id": "study", "label": "找地方讀書", "description": "安排一段專注讀書時間" },
-    { "id": "eat", "label": "吃點東西", "description": "補充體力並喘口氣" },
-    { "id": "socialize", "label": "聯絡朋友", "description": "維持與同學的互動" }
-  ],
+  "actionHistory": [],
+  "availableActions": [],
   "createdAt": "2026-12-07T13:53:11.640Z"
 }
 ```
 
-遊戲時間及角色數值目前是預設 Mock Data。數值範圍、時間推進與行動影響尚未實作。
+`day` is 1–7 (Monday–Sunday). `period` is `Morning`, `Afternoon`, `Evening`, or `Night`. `semester` is `第一學期` or `第二學期`. After the second semester's 18th week, `academicYear` increases by one. Bounded stats (`energy`, `stress`, `happiness`, `academic`, `social`) stay within 0–100. `money` and `credits` are not capped; expenses cannot take money below zero.
 
-### Event
+Each `Event` has `id`, `eventKey`, `title`, `description`, `category`, `status` (`pending` or `resolved`), `choices`, `choiceId`, `effects`, and `createdAt`. Event choices expose `id`, `label`, `description`, and `available`; rule effects and resource requirements stay on the backend.
 
-```json
-{
-  "id": "637168f3-95dd-4ab5-8bb7-15aef6f3b63f",
-  "title": "找地方讀書",
-  "description": "你選擇「找地方讀書」。安排一段專注讀書時間。這是 Phase 1 的示範事件，角色數值尚未套用完整變化規則。",
-  "createdAt": "2026-12-07T13:54:06.253Z"
-}
-```
+Each available `Action` has `id`, `name`, `label`, `description`, `periods`, `availablePeriods`, `requirements`, and `timeCost`. Actions are filtered against the current period and resources. The server applies all costs and effects.
 
-開局的 `welcome` 事件只存在 `currentEvent`，不會列在 `events` 歷史陣列中。玩家執行行動或選擇劇情後，新事件會放在歷史陣列最前面。
+## Endpoint Summary
 
-## Endpoint 一覽
-
-| Method | Path | 成功狀態 | 用途 |
+| Method | Path | Success | Purpose |
 |---|---|---:|---|
-| `GET` | `/health` | 200 | 檢查 Backend、PostgreSQL、Redis |
-| `POST` | `/games` | 201 | 建立新遊戲 |
-| `GET` | `/games` | 200 | 列出此 Backend process 的存檔 |
-| `GET` | `/games/{gameId}` | 200 | 取得單一遊戲完整狀態 |
-| `DELETE` | `/games/{gameId}` | 200 | 刪除遊戲 |
-| `GET` | `/games/{gameId}/actions` | 200 | 取得可執行行動 |
-| `POST` | `/games/{gameId}/actions` | 200 | 執行行動並新增示範事件 |
-| `GET` | `/games/{gameId}/events` | 200 | 取得事件歷史 |
-| `GET` | `/games/{gameId}/events/current` | 200 | 取得目前事件 |
-| `POST` | `/games/{gameId}/events/{eventId}/choices` | 200 | 記錄劇情選項並新增示範事件 |
+| GET | `/health` | 200 | Check Backend, PostgreSQL, Redis |
+| POST | `/games` | 201 | Create a persisted game |
+| GET | `/games` | 200 | List persisted games |
+| GET | `/games/{gameId}` | 200 | Load full game and histories |
+| DELETE | `/games/{gameId}` | 200 | Delete a game and its cascaded data |
+| GET | `/games/{gameId}/actions` | 200 | Get actions currently legal for the state |
+| POST | `/games/{gameId}/actions` | 200 | Apply one action in a database transaction |
+| GET | `/games/{gameId}/events` | 200 | Get event history, newest first |
+| GET | `/games/{gameId}/events/current` | 200 | Get current event or `null` |
+| POST | `/games/{gameId}/events/{eventId}/choices` | 200 | Resolve a pending event choice |
 
-## API 詳細說明
+All `gameId` path parameters must be UUIDs. A malformed ID returns `400 INVALID_GAME_ID`; a valid UUID with no saved game returns `404 GAME_NOT_FOUND`.
+
+## Endpoint Details
 
 ### `GET /health`
 
-檢查 Backend 對 PostgreSQL 和 Redis 的即時連線。這個 Endpoint 不使用遊戲資料，也不需要認證。
+Checks PostgreSQL with `SELECT 1` and Redis with `PING`.
 
-**成功 — `200 OK`**
+- `200`: `{ "success": true, "data": { "status": "ok", "checks": { "database": true, "redis": true } } }`
+- `503`: `{ "success": false, "data": { "status": "degraded", "checks": { "database": false, "redis": true } } }`
 
-```json
-{
-  "success": true,
-  "data": {
-    "status": "ok",
-    "checks": { "database": true, "redis": true }
-  }
-}
-```
-
-**依賴服務未就緒 — `503 Service Unavailable`**
-
-```json
-{
-  "success": false,
-  "data": {
-    "status": "degraded",
-    "checks": { "database": false, "redis": true }
-  }
-}
-```
-
-`checks` 會分別反映兩項檢查，因此可以用來判斷哪個服務未連線。失敗回應目前仍使用 `data` 欄位，不是通用的 `error` 欄位。
+The health response keeps its dependency details under `data` even when degraded.
 
 ### `POST /games`
 
-建立新的遊戲存檔並回傳初始角色、狀態、開場事件與可用行動。`playerName` 不能是空字串；名稱會去除前後空白。`major` 為選填，未提供或空白時使用「未選擇」。
+Create a new character and initial game state in a single database transaction.
 
-**Request body**
+Request:
 
 ```json
-{
-  "playerName": "小明",
-  "major": "政治系"
-}
+{ "playerName": "小明", "department": "政治系", "academicYear": 1 }
 ```
 
-| 欄位 | 型別 | 必填 | 說明 |
+| Field | Type | Required | Behavior |
 |---|---|---:|---|
-| `playerName` | string | 是 | 玩家角色名稱；目前不限制科系選項 |
-| `major` | string | 否 | 科系文字；未提供時為 `未選擇`。提供非字串會回傳驗證錯誤 |
+| `playerName` | string | Yes | Trimmed; cannot be empty |
+| `department` | string | No | Defaults to `未選擇`; `major` is accepted as a backwards-compatible alias |
+| `academicYear` | integer | No | Must be at least 1; defaults to 1 |
 
-**成功 — `201 Created`**
+Returns `201` and the complete Game object. Initial values are set in `backend/src/config/gameRules.js`. No welcome event is created; `currentEvent` and `pendingEvent` are initially null.
 
-`data` 為完整 Game 物件，格式見 [Game](#game)。`gameId` 是新產生的 UUID。
-
-**驗證失敗 — `400 Bad Request`**
-
-```json
-{
-  "success": false,
-  "error": { "code": "VALIDATION_ERROR", "message": "playerName is required" }
-}
-```
+Validation errors return `400 VALIDATION_ERROR`.
 
 ### `GET /games`
 
-列出目前 Backend process 中所有遊戲。每個項目是精簡摘要，不含 `currentEvent`、`events` 或 `actions`。
-
-**成功 — `200 OK`**
-
-```json
-{
-  "success": true,
-  "data": [
-    {
-      "gameId": "15a204c3-45eb-4386-adb0-19d47e95d49f",
-      "player": { "name": "小明", "major": "政治系" },
-      "state": {
-        "money": 5000,
-        "energy": 80,
-        "stress": 20,
-        "happiness": 65,
-        "academic": 50,
-        "social": 40,
-        "credits": 0,
-        "semester": "大一上",
-        "week": 1,
-        "day": 1,
-        "period": "早晨",
-        "location": "指南宮校門"
-      },
-      "createdAt": "2026-12-07T13:53:11.640Z"
-    }
-  ]
-}
-```
-
-尚無存檔時回傳空陣列 `data: []`。
+Return saved game summaries ordered by most recently created first. Summaries include `gameId`, `player`, `state`, `version`, and `createdAt`. Returns `data: []` when there are no saved games.
 
 ### `GET /games/{gameId}`
 
-取得單一遊戲完整狀態。`gameId` 必須是先前 `POST /games` 建立的 ID。
-
-**Path parameter**
-
-| 名稱 | 型別 | 說明 |
-|---|---|---|
-| `gameId` | UUID string | 遊戲存檔 ID |
-
-**成功 — `200 OK`**：回傳完整 Game 物件。
-
-**找不到遊戲 — `404 Not Found`**
-
-```json
-{
-  "success": false,
-  "error": { "code": "GAME_NOT_FOUND", "message": "Game not found" }
-}
-```
+Return the full persisted game state, available actions, current/pending event, action history, and event history. The latest pending event is `currentEvent`; if no event is pending, the most recently triggered event is returned, or null when no event has occurred.
 
 ### `DELETE /games/{gameId}`
 
-從目前 Backend 的記憶體 Mock Store 刪除遊戲。這項操作會一併移除與該遊戲關聯的事件（目前皆為記憶體資料）。
+Delete the game. PostgreSQL foreign-key cascades remove its character, state, event history, and action history.
 
-**成功 — `200 OK`**
-
-```json
-{ "success": true, "data": { "deleted": true } }
-```
-
-找不到 ID 時回傳共通的 `404 GAME_NOT_FOUND`。
+Success response: `{ "success": true, "data": { "deleted": true } }`.
 
 ### `GET /games/{gameId}/actions`
 
-取得此遊戲目前可用的行動。Phase 1 所有存檔會回傳同一組預設行動。
+Return only actions currently available for this game. An action is excluded when its time period or resource requirements are not met. An unresolved event blocks all ordinary actions, so the endpoint returns an empty array until the event is resolved.
 
-**成功 — `200 OK`**
+Action IDs:
 
-```json
-{
-  "success": true,
-  "data": [
-    { "id": "attend-class", "label": "前往上課", "description": "依照課表前往教室" },
-    { "id": "study", "label": "找地方讀書", "description": "安排一段專注讀書時間" },
-    { "id": "eat", "label": "吃點東西", "description": "補充體力並喘口氣" },
-    { "id": "socialize", "label": "聯絡朋友", "description": "維持與同學的互動" }
-  ]
-}
-```
-
-遊戲不存在時回傳 `404 GAME_NOT_FOUND`。
+| ID | Action |
+|---|---|
+| `attend-class` | Attend Class |
+| `study` | Study |
+| `eat` | Eat |
+| `join-club-activity` | Join Club Activity |
+| `work-part-time` | Work Part-time |
+| `exercise` | Exercise |
+| `sleep` | Sleep |
+| `hang-out` | Hang Out with Friends |
 
 ### `POST /games/{gameId}/actions`
 
-執行一個可用行動，新增一筆示範事件，並更新 `currentEvent`。此階段**不會**扣除體力、改變金錢、推進時間或觸發完整劇情規則。
+Apply an action, its stat/location effects, time progression, possible rule event, and action-history row in one transaction. A game row lock serializes concurrent operations for the same save.
 
-**Request body**
+Request:
 
 ```json
 { "actionId": "study" }
 ```
 
-可用 `actionId`：
+Optional header:
 
-| ID | 顯示名稱 | 描述 |
-|---|---|---|
-| `attend-class` | 前往上課 | 依照課表前往教室 |
-| `study` | 找地方讀書 | 安排一段專注讀書時間 |
-| `eat` | 吃點東西 | 補充體力並喘口氣 |
-| `socialize` | 聯絡朋友 | 維持與同學的互動 |
+```http
+Idempotency-Key: 31c54a16-4f73-415e-ae0f-22942774a341
+```
 
-**成功 — `200 OK`**
+Reusing the same key for the same game returns the original action result and does not apply the action twice. The key is scoped to a game. Clients should generate a new key for a new action.
 
-`data.event` 是新事件；`data.game` 是更新後的完整 Game 物件。
+Success `data`:
 
 ```json
 {
-  "success": true,
-  "data": {
-    "event": {
-      "id": "637168f3-95dd-4ab5-8bb7-15aef6f3b63f",
-      "title": "找地方讀書",
-      "description": "你選擇「找地方讀書」。安排一段專注讀書時間。這是 Phase 1 的示範事件，角色數值尚未套用完整變化規則。",
-      "createdAt": "2026-12-07T13:54:06.253Z"
-    },
-    "game": { "gameId": "15a204c3-45eb-4386-adb0-19d47e95d49f", "player": {}, "state": {}, "currentEvent": {}, "events": [], "actions": [], "createdAt": "2026-12-07T13:53:11.640Z" }
-  }
+  "game": { "gameId": "6bd2ee1b-8427-4e68-beb1-62175a6068e3", "state": {}, "pendingEvent": null },
+  "action": { "id": "study", "name": "Study", "label": "找地方讀書", "description": "安排一段專注讀書時間。" },
+  "changes": {
+    "energy": -12,
+    "stress": 4,
+    "academic": 7,
+    "happiness": -1,
+    "location": { "from": "指南宮校門", "to": "中正圖書館" },
+    "time": {
+      "from": { "semester": "第一學期", "week": 1, "day": 1, "period": "Morning" },
+      "to": { "semester": "第一學期", "week": 1, "day": 1, "period": "Afternoon" }
+    }
+  },
+  "triggeredEvent": null
 }
 ```
 
-上例為縮寫示意；實際 `data.game` 含完整 Game 欄位。
+`game` is the complete updated Game object; above it is abbreviated. `changes` contains effective deltas after stat clamping. `triggeredEvent` is either a pending Event or null.
 
-**錯誤**
+Errors:
 
-- `400 VALIDATION_ERROR`：缺少 `actionId`、內容為空，或不是字串。
-- `400 INVALID_ACTION`：`actionId` 不在目前可用行動中。
-- `404 GAME_NOT_FOUND`：`gameId` 不存在。
-
-Controller 會先確認遊戲存在，再驗證 `actionId`，因此不存在的遊戲會先回傳 404。
-
-```json
-{
-  "success": false,
-  "error": { "code": "INVALID_ACTION", "message": "Unknown actionId" }
-}
-```
+- `400 INVALID_ACTION`: unknown action ID.
+- `400 ACTION_UNAVAILABLE`: action is not available during the current period.
+- `400 INSUFFICIENT_ENERGY` / `INSUFFICIENT_MONEY`: requirements are not met.
+- `409 EVENT_PENDING`: resolve the pending event first.
+- `404 GAME_NOT_FOUND`: no saved game has that UUID.
 
 ### `GET /games/{gameId}/events`
 
-取得遊戲事件歷史，依最新建立時間優先排列。剛建立遊戲且尚未行動時，回傳空陣列；開場 `welcome` 事件只由 `/events/current` 提供。
-
-**成功 — `200 OK`**
-
-```json
-{
-  "success": true,
-  "data": [
-    {
-      "id": "637168f3-95dd-4ab5-8bb7-15aef6f3b63f",
-      "title": "找地方讀書",
-      "description": "你選擇「找地方讀書」。安排一段專注讀書時間。這是 Phase 1 的示範事件，角色數值尚未套用完整變化規則。",
-      "createdAt": "2026-12-07T13:54:06.253Z"
-    }
-  ]
-}
-```
-
-遊戲不存在時回傳 `404 GAME_NOT_FOUND`。
+Return all events for the game, newest first. Events include their public choice descriptions and whether each choice is currently available. Internal choice effects and resource thresholds are not exposed.
 
 ### `GET /games/{gameId}/events/current`
 
-取得目前事件。新遊戲在尚未採取行動時回傳 `welcome` 開場事件；行動或選擇劇情後，回傳最新事件。
-
-**成功 — `200 OK`**：回傳一個 Event 物件。
-
-遊戲不存在時回傳 `404 GAME_NOT_FOUND`。
+Return the pending event, otherwise the most recent event. When no event has occurred, returns `200` with `data: null`.
 
 ### `POST /games/{gameId}/events/{eventId}/choices`
 
-記錄玩家對某事件的選擇，新增一筆示範事件，並將其設為目前事件。現階段不會驗證 `eventId` 是否為該遊戲的真實事件，也沒有預先定義的選項清單或遊戲狀態變更。
+Resolve a pending event. Choice application, state update, event resolution, and result persistence happen in one transaction. Event resolution does not advance time. After resolution, ordinary actions become available again.
 
-**Path parameters**
-
-| 名稱 | 型別 | 說明 |
-|---|---|---|
-| `gameId` | UUID string | 遊戲存檔 ID |
-| `eventId` | string | 玩家正在回應的事件 ID；目前只會記錄在描述中 |
-
-**Request body**
+Request:
 
 ```json
-{ "choiceId": "ask-friend-for-notes" }
+{ "choiceId": "wait-for-shuttle" }
 ```
 
-| 欄位 | 型別 | 必填 | 說明 |
-|---|---|---:|---|
-| `choiceId` | string | 是 | 玩家所選選項 ID；目前接受任意非空值 |
+Success `data` contains the updated `game`, selected `choice`, effective `changes`, resolved `event`, and `eventResolved: true`.
 
-**成功 — `200 OK`**：回傳新建立的 Event。
+Errors:
 
-**錯誤**
+- `400 INVALID_EVENT_ID`: malformed event UUID.
+- `400 VALIDATION_ERROR`: missing or blank `choiceId`.
+- `400 INVALID_CHOICE`: this choice ID is not part of the event.
+- `400 INSUFFICIENT_MONEY` / `INSUFFICIENT_ENERGY`: choice requirements are not met.
+- `404 EVENT_NOT_FOUND`: event does not belong to this game.
+- `409 EVENT_ALREADY_RESOLVED`: event has already been selected; choices cannot be submitted twice.
+- `404 GAME_NOT_FOUND`: game does not exist.
 
-- `400 VALIDATION_ERROR`：`choiceId` 缺少、空白或不是字串。
-- `404 GAME_NOT_FOUND`：遊戲不存在；Controller 會先檢查遊戲，再驗證 `choiceId`。
+## Error Codes
 
-## 錯誤代碼
-
-| HTTP 狀態 | Code | 情況 |
+| Status | Code | Meaning |
 |---:|---|---|
-| 400 | `VALIDATION_ERROR` | 建立遊戲欄位錯誤，或行動／劇情選擇缺少有效 ID |
-| 400 | `INVALID_ACTION` | 行動 ID 不存在 |
-| 404 | `GAME_NOT_FOUND` | `gameId` 不存在 |
-| 404 | `ROUTE_NOT_FOUND` | API 路徑不存在 |
-| 500 | `INTERNAL_ERROR` | 未預期的 Backend 錯誤；回應不會揭露內部錯誤細節 |
-| 503 | — | `/health` 的 PostgreSQL 或 Redis 檢查未通過 |
+| 400 | `VALIDATION_ERROR` | Invalid request body or missing required field |
+| 400 | `INVALID_GAME_ID` / `INVALID_EVENT_ID` | Malformed UUID path parameter |
+| 400 | `INVALID_ACTION` / `INVALID_CHOICE` | Unknown rule ID |
+| 400 | `ACTION_UNAVAILABLE` | Action cannot be taken in the current period |
+| 400 | `INSUFFICIENT_ENERGY` / `INSUFFICIENT_MONEY` | Action or choice resource requirement not met |
+| 404 | `GAME_NOT_FOUND` | Game UUID is valid but no game exists |
+| 404 | `EVENT_NOT_FOUND` | Event does not exist for the requested game |
+| 404 | `ROUTE_NOT_FOUND` | API path does not exist |
+| 409 | `EVENT_PENDING` | Resolve event before another action |
+| 409 | `EVENT_ALREADY_RESOLVED` | A resolved event cannot be selected again |
+| 500 | `INTERNAL_ERROR` | Unexpected server error; internal details are not returned |
 
-一般錯誤格式：
-
-```json
-{
-  "success": false,
-  "error": { "code": "ROUTE_NOT_FOUND", "message": "API route not found" }
-}
-```
-
-## curl 範例
+## curl Examples
 
 ```sh
-# Health check
-curl -i http://localhost:8080/api/health
-
-# 建立遊戲
-curl -i -X POST http://localhost:8080/api/games \
+# Create a persisted game
+curl -sS -X POST http://localhost:8080/api/games \
   -H 'Content-Type: application/json' \
-  -d '{"playerName":"小明","major":"政治系"}'
+  -d '{"playerName":"小明","department":"政治系","academicYear":1}'
 
-# 將上一步回傳的 gameId 填入
-GAME_ID='15a204c3-45eb-4386-adb0-19d47e95d49f'
+GAME_ID='paste-game-id-here'
 
-# 讀取遊戲、行動與歷史事件
-curl -i "http://localhost:8080/api/games/${GAME_ID}"
-curl -i "http://localhost:8080/api/games/${GAME_ID}/actions"
-curl -i "http://localhost:8080/api/games/${GAME_ID}/events"
+# Load game and currently available actions
+curl -sS "http://localhost:8080/api/games/${GAME_ID}"
+curl -sS "http://localhost:8080/api/games/${GAME_ID}/actions"
 
-# 執行行動
-curl -i -X POST "http://localhost:8080/api/games/${GAME_ID}/actions" \
+# Execute an action; use a fresh key for each user action
+curl -sS -X POST "http://localhost:8080/api/games/${GAME_ID}/actions" \
   -H 'Content-Type: application/json' \
-  -d '{"actionId":"study"}'
+  -H 'Idempotency-Key: 31c54a16-4f73-415e-ae0f-22942774a341' \
+  -d '{"actionId":"attend-class"}'
+
+# Resolve an event using its returned ID and one of the returned choice IDs
+curl -sS -X POST "http://localhost:8080/api/games/${GAME_ID}/events/<EVENT_ID>/choices" \
+  -H 'Content-Type: application/json' \
+  -d '{"choiceId":"wait-for-shuttle"}'
 ```
 
-## Phase 1 限制
+## Persistence and Phase 2 Boundaries
 
-- 遊戲資料存在 Backend process 的 In-memory Mock Store；重啟 Backend 後會清空，且多個 Backend instance 之間不共享資料。
-- PostgreSQL Schema 已建立，但上述遊戲 API 尚未使用資料庫 CRUD。
-- Redis 健康檢查與 Cache Service 已建立，遊戲 API 尚未套用快取。
-- 不提供登入、使用者權限、分頁、排序查詢參數或正式的事件選項驗證。
-- 行動與選項只建立示範事件，尚無正式時間推進、角色數值計算或 AI 劇情流程。
+- PostgreSQL is the source of truth. Game creation, action effects/time/event/history, and event-choice updates use transactions.
+- Per-game row locks serialize concurrent actions and choices. `Idempotency-Key` also prevents duplicate action application when a client retries.
+- A pending event blocks actions. A resolved event cannot be selected again.
+- Redis remains for health/cache only; it does not own game state.
+- Game values and actions are deterministic. Event probabilities use an injectable random generator for repeatable tests.
+- LLM/RAG story generation, class schedules, true course selection, credit acquisition, semester progression beyond the calendar, graduation, authentication, and multiplayer are not implemented.

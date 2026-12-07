@@ -1,89 +1,58 @@
 openapi: 3.1.0
 info:
   title: University Student Simulator API
-  version: 1.0.0
-  description: >-
-    Phase 1 REST API for the NCCU University Student Simulator. Game data is
-    process-local mock data and is not persisted to PostgreSQL.
+  version: 2.0.0
+  description: PostgreSQL-backed Phase 2 API for the NCCU student life game.
 servers:
   - url: http://localhost:8080/api
     description: Local Nginx API gateway
 tags:
   - name: Health
-    description: Backend and dependency health
   - name: Games
-    description: In-memory game save operations
   - name: Actions
-    description: Available and selected player actions
   - name: Events
-    description: Current story, event history, and choice mock endpoint
 paths:
   /health:
     get:
       tags: [Health]
       operationId: getHealth
-      summary: Check backend dependencies
+      summary: Check backend and dependency health
       responses:
         '200':
-          description: Backend, PostgreSQL, and Redis are reachable
+          description: PostgreSQL and Redis are reachable
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/HealthResponse'
-              example:
-                success: true
-                data:
-                  status: ok
-                  checks: { database: true, redis: true }
+              schema: { $ref: '#/components/schemas/HealthResponse' }
         '503':
           description: PostgreSQL or Redis is unavailable
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/DegradedHealthResponse'
-              example:
-                success: false
-                data:
-                  status: degraded
-                  checks: { database: false, redis: true }
+              schema: { $ref: '#/components/schemas/DegradedHealthResponse' }
   /games:
     post:
       tags: [Games]
       operationId: createGame
-      summary: Create a new game save
-      description: Creates an in-memory game with the default player state, welcome event, and four actions.
+      summary: Create and persist a game
       requestBody:
         required: true
         content:
           application/json:
-            schema:
-              $ref: '#/components/schemas/CreateGameRequest'
-            example:
-              playerName: 小明
-              major: 政治系
+            schema: { $ref: '#/components/schemas/CreateGameRequest' }
+            example: { playerName: 小明, department: 政治系, academicYear: 1 }
       responses:
         '201':
-          description: Game created
+          description: Game created with initial state
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/GameResponse'
-        '400':
-          description: playerName is missing/blank or major is not a string
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-              example:
-                success: false
-                error: { code: VALIDATION_ERROR, message: 'playerName is required' }
+              schema: { $ref: '#/components/schemas/GameResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
     get:
       tags: [Games]
       operationId: listGames
-      summary: List in-memory game saves
+      summary: List persisted games
       responses:
         '200':
-          description: Game summaries, newest saves are not explicitly sorted
+          description: Saved games, newest first
           content:
             application/json:
               schema:
@@ -91,33 +60,29 @@ paths:
                   - $ref: '#/components/schemas/SuccessEnvelope'
                   - type: object
                     properties:
-                      data:
-                        type: array
-                        items:
-                          $ref: '#/components/schemas/GameSummary'
+                      data: { type: array, items: { $ref: '#/components/schemas/GameSummary' } }
   /games/{gameId}:
     parameters:
       - $ref: '#/components/parameters/GameId'
     get:
       tags: [Games]
       operationId: getGame
-      summary: Get a game and its current state
+      summary: Load full game state and history
       responses:
         '200':
-          description: Full game object
+          description: Persisted game
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/GameResponse'
-        '404':
-          $ref: '#/components/responses/GameNotFound'
+              schema: { $ref: '#/components/schemas/GameResponse' }
+        '400': { $ref: '#/components/responses/InvalidGameId' }
+        '404': { $ref: '#/components/responses/GameNotFound' }
     delete:
       tags: [Games]
       operationId: deleteGame
-      summary: Delete an in-memory game save
+      summary: Delete a game and its related records
       responses:
         '200':
-          description: Save deleted
+          description: Game deleted
           content:
             application/json:
               schema:
@@ -127,21 +92,20 @@ paths:
                     properties:
                       data:
                         type: object
-                        required: [deleted]
                         properties:
                           deleted: { type: boolean, const: true }
-        '404':
-          $ref: '#/components/responses/GameNotFound'
+        '400': { $ref: '#/components/responses/InvalidGameId' }
+        '404': { $ref: '#/components/responses/GameNotFound' }
   /games/{gameId}/actions:
     parameters:
       - $ref: '#/components/parameters/GameId'
     get:
       tags: [Actions]
       operationId: listGameActions
-      summary: Get available actions for a game
+      summary: Get actions available for current time and resources
       responses:
         '200':
-          description: Available action list
+          description: Available action definitions; empty when a pending event blocks actions
           content:
             application/json:
               schema:
@@ -149,60 +113,49 @@ paths:
                   - $ref: '#/components/schemas/SuccessEnvelope'
                   - type: object
                     properties:
-                      data:
-                        type: array
-                        items:
-                          $ref: '#/components/schemas/Action'
-        '404':
-          $ref: '#/components/responses/GameNotFound'
+                      data: { type: array, items: { $ref: '#/components/schemas/Action' } }
+        '400': { $ref: '#/components/responses/InvalidGameId' }
+        '404': { $ref: '#/components/responses/GameNotFound' }
     post:
       tags: [Actions]
       operationId: executeGameAction
-      summary: Execute a mock action
-      description: Adds a mock event and makes it current. It does not change game time or stats.
+      summary: Execute an action transactionally
+      description: Applies effects, advances time, records history and may create a pending rule-based event.
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Reuse this key to safely retry the same action request for the same game.
+          schema: { type: string, maxLength: 128 }
       requestBody:
         required: true
         content:
           application/json:
-            schema:
-              $ref: '#/components/schemas/ExecuteActionRequest'
-            example:
-              actionId: study
+            schema: { $ref: '#/components/schemas/ExecuteActionRequest' }
+            example: { actionId: study }
       responses:
         '200':
-          description: Action recorded; returns the new event and updated game
+          description: Updated game, effective changes and any triggered event
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/ActionResultResponse'
-        '400':
-          description: actionId is missing/blank or does not match an available action
+              schema: { $ref: '#/components/schemas/ActionResultResponse' }
+        '400': { $ref: '#/components/responses/ActionError' }
+        '404': { $ref: '#/components/responses/GameNotFound' }
+        '409':
+          description: A pending event blocks ordinary actions
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-              examples:
-                missingActionId:
-                  value:
-                    success: false
-                    error: { code: VALIDATION_ERROR, message: 'actionId is required' }
-                unknownActionId:
-                  value:
-                    success: false
-                    error: { code: INVALID_ACTION, message: 'Unknown actionId' }
-        '404':
-          $ref: '#/components/responses/GameNotFound'
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
   /games/{gameId}/events:
     parameters:
       - $ref: '#/components/parameters/GameId'
     get:
       tags: [Events]
       operationId: listGameEvents
-      summary: Get event history
-      description: Returns recorded events newest first. The initial welcome event is only returned by the current-event endpoint.
+      summary: Get event history, newest first
       responses:
         '200':
-          description: Event history
+          description: Public event history
           content:
             application/json:
               schema:
@@ -210,22 +163,19 @@ paths:
                   - $ref: '#/components/schemas/SuccessEnvelope'
                   - type: object
                     properties:
-                      data:
-                        type: array
-                        items:
-                          $ref: '#/components/schemas/Event'
-        '404':
-          $ref: '#/components/responses/GameNotFound'
+                      data: { type: array, items: { $ref: '#/components/schemas/Event' } }
+        '400': { $ref: '#/components/responses/InvalidGameId' }
+        '404': { $ref: '#/components/responses/GameNotFound' }
   /games/{gameId}/events/current:
     parameters:
       - $ref: '#/components/parameters/GameId'
     get:
       tags: [Events]
       operationId: getCurrentEvent
-      summary: Get current story event
+      summary: Get the pending event or latest event
       responses:
         '200':
-          description: Current event, initially the welcome event
+          description: Current event, or null when no event has occurred
           content:
             application/json:
               schema:
@@ -234,48 +184,51 @@ paths:
                   - type: object
                     properties:
                       data:
-                        $ref: '#/components/schemas/Event'
-        '404':
-          $ref: '#/components/responses/GameNotFound'
+                        anyOf:
+                          - $ref: '#/components/schemas/Event'
+                          - type: 'null'
+        '400': { $ref: '#/components/responses/InvalidGameId' }
+        '404': { $ref: '#/components/responses/GameNotFound' }
   /games/{gameId}/events/{eventId}/choices:
     parameters:
       - $ref: '#/components/parameters/GameId'
       - name: eventId
         in: path
         required: true
-        description: Event ID to which the choice refers. Phase 1 records but does not validate it.
-        schema: { type: string }
+        description: UUID of a pending event belonging to the game.
+        schema: { type: string, format: uuid }
     post:
       tags: [Events]
       operationId: chooseEventOption
-      summary: Record a choice for a story event
-      description: Creates a demonstration event. No choice list or game-state transition is implemented yet.
+      summary: Resolve a pending event choice
+      description: Updates state and resolves the event in one transaction. Choice processing does not advance time.
       requestBody:
         required: true
         content:
           application/json:
-            schema:
-              $ref: '#/components/schemas/ChooseEventRequest'
-            example:
-              choiceId: ask-friend-for-notes
+            schema: { $ref: '#/components/schemas/ChooseEventRequest' }
+            example: { choiceId: wait-for-shuttle }
       responses:
         '200':
-          description: Choice recorded as a new event
+          description: Resolved event and updated game
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/EventResponse'
+              schema: { $ref: '#/components/schemas/ChoiceResultResponse' }
         '400':
-          description: choiceId is missing/blank. The controller checks that the game exists first.
+          description: Invalid event ID, choice ID or insufficient resources
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-              example:
-                success: false
-                error: { code: VALIDATION_ERROR, message: 'choiceId is required' }
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
         '404':
-          $ref: '#/components/responses/GameNotFound'
+          description: Game or event not found
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '409':
+          description: Event was already resolved
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
 components:
   parameters:
     GameId:
@@ -283,19 +236,30 @@ components:
       in: path
       required: true
       description: UUID returned by POST /games
-      schema:
-        type: string
-        format: uuid
+      schema: { type: string, format: uuid }
   responses:
-    GameNotFound:
-      description: No in-memory game has this ID
+    InvalidGameId:
+      description: gameId is not a valid UUID
       content:
         application/json:
-          schema:
-            $ref: '#/components/schemas/ErrorResponse'
-          example:
-            success: false
-            error: { code: GAME_NOT_FOUND, message: 'Game not found' }
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example: { success: false, error: { code: INVALID_GAME_ID, message: 'gameId must be a UUID.' } }
+    GameNotFound:
+      description: Valid UUID does not identify a saved game
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example: { success: false, error: { code: GAME_NOT_FOUND, message: 'Game not found' } }
+    ValidationError:
+      description: Request body validation failed
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    ActionError:
+      description: Action invalid, unavailable, or missing resources
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
   schemas:
     SuccessEnvelope:
       type: object
@@ -318,74 +282,102 @@ components:
       type: object
       required: [playerName]
       properties:
-        playerName:
-          type: string
-          minLength: 1
-          description: Player display name; whitespace-only strings are rejected after trimming.
-        major:
-          type: string
-          description: Major/department label. Defaults to 未選擇 when omitted or blank.
+        playerName: { type: string, minLength: 1 }
+        department: { type: string, description: Defaults to 未選擇; major is accepted as a legacy alias. }
+        major: { type: string, deprecated: true }
+        academicYear: { type: integer, minimum: 1, default: 1 }
     Player:
       type: object
-      required: [name, major]
+      required: [name, department, academicYear]
       properties:
-        name: { type: string, example: 小明 }
-        major: { type: string, example: 政治系 }
+        name: { type: string }
+        department: { type: string }
+        major: { type: string, deprecated: true }
+        academicYear: { type: integer, minimum: 1 }
     GameState:
       type: object
       required: [money, energy, stress, happiness, academic, social, credits, semester, week, day, period, location]
       properties:
-        money: { type: integer, description: Mock currency amount, example: 5000 }
-        energy: { type: integer, description: Mock energy value, example: 80 }
-        stress: { type: integer, description: Mock stress value, example: 20 }
-        happiness: { type: integer, description: Mock happiness value, example: 65 }
-        academic: { type: integer, description: Mock academic value, example: 50 }
-        social: { type: integer, description: Mock social value, example: 40 }
-        credits: { type: integer, description: Earned credits; currently does not change, example: 0 }
-        semester: { type: string, example: 大一上 }
-        week: { type: integer, example: 1 }
-        day: { type: integer, example: 1 }
-        period: { type: string, example: 早晨 }
-        location: { type: string, example: 指南宮校門 }
+        money: { type: integer, minimum: 0 }
+        energy: { type: integer, minimum: 0, maximum: 100 }
+        stress: { type: integer, minimum: 0, maximum: 100 }
+        happiness: { type: integer, minimum: 0, maximum: 100 }
+        academic: { type: integer, minimum: 0, maximum: 100 }
+        social: { type: integer, minimum: 0, maximum: 100 }
+        credits: { type: integer }
+        semester: { type: string, enum: [第一學期, 第二學期] }
+        week: { type: integer, minimum: 1, maximum: 18 }
+        day: { type: integer, minimum: 1, maximum: 7, description: 1 is Monday and 7 is Sunday. }
+        period: { type: string, enum: [Morning, Afternoon, Evening, Night] }
+        location: { type: string }
+    Choice:
+      type: object
+      required: [id, label, description, available]
+      properties:
+        id: { type: string }
+        label: { type: string }
+        description: { type: string }
+        available: { type: boolean }
     Event:
       type: object
-      required: [id, title, description]
+      required: [id, eventKey, title, description, category, status, choices, createdAt]
       properties:
-        id: { type: string, description: Welcome event uses the fixed ID welcome; generated event IDs are UUIDs. }
+        id: { type: string, format: uuid }
+        eventKey: { type: string }
         title: { type: string }
         description: { type: string }
+        category: { type: string }
+        status: { type: string, enum: [pending, resolved] }
+        choices: { type: array, items: { $ref: '#/components/schemas/Choice' } }
+        choiceId: { type: [string, 'null'] }
+        effects: { type: object, additionalProperties: true }
+        actionId: { type: [string, 'null'] }
         createdAt: { type: string, format: date-time }
     Action:
       type: object
-      required: [id, label, description]
+      required: [id, name, label, description, periods, availablePeriods, requirements, timeCost]
       properties:
-        id:
-          type: string
-          enum: [attend-class, study, eat, socialize]
+        id: { type: string, enum: [attend-class, study, eat, join-club-activity, work-part-time, exercise, sleep, hang-out] }
+        name: { type: string }
         label: { type: string }
         description: { type: string }
+        periods: { type: array, items: { type: string } }
+        availablePeriods: { type: array, items: { type: string } }
+        requirements: { type: object, additionalProperties: { type: integer } }
+        timeCost: { type: integer, const: 1 }
+    ActionHistory:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        actionId: { type: string }
+        actionName: { type: string }
+        periodBefore: { type: string }
+        periodAfter: { type: string }
+        stateBefore: { type: object, additionalProperties: true }
+        stateAfter: { type: object, additionalProperties: true }
+        effects: { type: object, additionalProperties: true }
+        createdAt: { type: string, format: date-time }
     Game:
       type: object
-      required: [gameId, player, state, currentEvent, events, actions, createdAt]
+      required: [gameId, version, player, state, currentEvent, pendingEvent, events, actionHistory, availableActions, createdAt]
       properties:
         gameId: { type: string, format: uuid }
+        version: { type: integer }
         player: { $ref: '#/components/schemas/Player' }
         state: { $ref: '#/components/schemas/GameState' }
-        currentEvent: { $ref: '#/components/schemas/Event' }
-        events:
-          type: array
-          items: { $ref: '#/components/schemas/Event' }
-        actions:
-          type: array
-          items: { $ref: '#/components/schemas/Action' }
+        currentEvent: { anyOf: [{ $ref: '#/components/schemas/Event' }, { type: 'null' }] }
+        pendingEvent: { anyOf: [{ $ref: '#/components/schemas/Event' }, { type: 'null' }] }
+        events: { type: array, items: { $ref: '#/components/schemas/Event' } }
+        actionHistory: { type: array, items: { $ref: '#/components/schemas/ActionHistory' } }
+        availableActions: { type: array, items: { $ref: '#/components/schemas/Action' } }
         createdAt: { type: string, format: date-time }
     GameSummary:
       type: object
-      required: [gameId, player, state, createdAt]
       properties:
         gameId: { type: string, format: uuid }
         player: { $ref: '#/components/schemas/Player' }
         state: { $ref: '#/components/schemas/GameState' }
+        version: { type: integer }
         createdAt: { type: string, format: date-time }
     GameResponse:
       allOf:
@@ -393,17 +385,11 @@ components:
         - type: object
           properties:
             data: { $ref: '#/components/schemas/Game' }
-    EventResponse:
-      allOf:
-        - $ref: '#/components/schemas/SuccessEnvelope'
-        - type: object
-          properties:
-            data: { $ref: '#/components/schemas/Event' }
     ExecuteActionRequest:
       type: object
       required: [actionId]
       properties:
-        actionId: { type: string, enum: [attend-class, study, eat, socialize] }
+        actionId: { type: string }
     ChooseEventRequest:
       type: object
       required: [choiceId]
@@ -416,10 +402,24 @@ components:
           properties:
             data:
               type: object
-              required: [event, game]
               properties:
-                event: { $ref: '#/components/schemas/Event' }
                 game: { $ref: '#/components/schemas/Game' }
+                action: { type: object, additionalProperties: true }
+                changes: { type: object, additionalProperties: true }
+                triggeredEvent: { anyOf: [{ $ref: '#/components/schemas/Event' }, { type: 'null' }] }
+    ChoiceResultResponse:
+      allOf:
+        - $ref: '#/components/schemas/SuccessEnvelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              properties:
+                game: { $ref: '#/components/schemas/Game' }
+                choice: { type: object, properties: { id: { type: string }, label: { type: string } } }
+                changes: { type: object, additionalProperties: true }
+                event: { $ref: '#/components/schemas/Event' }
+                eventResolved: { type: boolean, const: true }
     HealthChecks:
       type: object
       required: [database, redis]
@@ -428,23 +428,19 @@ components:
         redis: { type: boolean }
     HealthResponse:
       type: object
-      required: [success, data]
       properties:
         success: { type: boolean, const: true }
         data:
           type: object
-          required: [status, checks]
           properties:
             status: { type: string, const: ok }
             checks: { $ref: '#/components/schemas/HealthChecks' }
     DegradedHealthResponse:
       type: object
-      required: [success, data]
       properties:
         success: { type: boolean, const: false }
         data:
           type: object
-          required: [status, checks]
           properties:
             status: { type: string, const: degraded }
             checks: { $ref: '#/components/schemas/HealthChecks' }

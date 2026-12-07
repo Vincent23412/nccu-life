@@ -1,1 +1,22 @@
-{"name":"university-student-simulator-backend","version":"1.0.0","private":true,"type":"module","scripts":{"start":"node src/server.js","dev":"node --watch src/server.js","seed:knowledge":"node scripts/seed-knowledge.js","seed:embeddings":"node scripts/seed-embeddings.js"},"dependencies":{"dotenv":"^16.4.7","express":"^4.21.2","openai":"^4.77.0","pg":"^8.13.1","redis":"^4.7.0","uuid":"^11.0.3"}}
+{
+  "name": "university-student-simulator-backend",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "seed:knowledge": "node scripts/seed-knowledge.js",
+    "seed:embeddings": "node scripts/seed-embeddings.js",
+    "test": "node --test test/*.test.js",
+    "test:integration": "RUN_DB_TESTS=true node --test test/game.integration.test.js"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "openai": "^4.77.0",
+    "pg": "^8.13.1",
+    "redis": "^4.7.0",
+    "uuid": "^11.0.3"
+  }
+}
