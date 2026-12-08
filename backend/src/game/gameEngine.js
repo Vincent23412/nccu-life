@@ -137,7 +137,10 @@ export function selectTriggeredEvent(context, { random = Math.random, previously
   };
 
   const special = chooseFromPool(eligible.filter((definition) => definition.kind === 'special'));
-  return special || chooseFromPool(eligible.filter((definition) => definition.kind !== 'special'));
+  if (special) return special;
+  const main = chooseFromPool(eligible.filter((definition) => definition.kind !== 'special' && definition.kind !== 'random'));
+  if (main) return main;
+  return chooseFromPool(eligible.filter((definition) => definition.kind === 'random'));
 }
 
 export function serializeEvent(event, state) {

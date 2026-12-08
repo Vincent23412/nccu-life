@@ -64,7 +64,7 @@ Standard error response:
 
 Each `Event` has `id`, `eventKey`, `title`, `description`, `category`, `status` (`pending` or `resolved`), `choices`, `choiceId`, `effects`, and `createdAt`. Event choices expose `id`, `label`, `description`, and `available`; rule effects and resource requirements stay on the backend.
 
-The rule catalog has exactly 20 main events. Special events sit outside that count and are checked first when exceptional state conditions match (for example, very low energy combined with high stress, or nearly depleted funds). At most one event is opened per action; after a pending event is resolved, later actions can trigger another. When several events in the active pool qualify, the engine selects proportionally by configured trigger probability rather than always taking the first definition.
+The rule catalog has exactly 20 main event questions. Supplementary random events and special-condition events are separate pools and do not count toward those 20. Special events are checked first when exceptional state conditions match (for example, very low energy combined with high stress, or nearly depleted funds). If no special event triggers, the engine checks the 20-question main pool; if no main event triggers, it can check the supplementary random pool. At most one event is opened per action; after a pending event is resolved, later actions can trigger another. When several events in a pool qualify, selection is weighted by configured trigger probability rather than array order.
 
 Each available `Action` has `id`, `name`, `label`, `description`, `periods`, `availablePeriods`, `requirements`, and `timeCost`. Actions are filtered against the current period and resources. The server applies all costs and effects.
 

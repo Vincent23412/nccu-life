@@ -107,5 +107,19 @@ export const EVENT_DEFINITIONS = [
     { id: 'make-emergency-budget', label: '先安排必要支出', description: '減少非必要花費，讓剩下的錢用得更久。', requirements: {}, effects: { stress: -5, happiness: -2 } },
     { id: 'ask-for-support', label: '向信任的人求助', description: '先取得一筆周轉金，並增加一點人際連結。', requirements: {}, effects: { money: 800, social: 2, stress: 2 } },
     { id: 'look-for-extra-shift', label: '詢問短期打工機會', description: '增加一些收入，也會消耗體力。', requirements: { minEnergy: 20 }, effects: { money: 500, energy: -12, stress: 4 } }
+  ] },
+  { id: 'random-classmate-greeting', kind: 'random', category: 'social', title: '路上遇到認識的同學', description: '一位同學剛好也在附近，簡短打聲招呼後，你可以決定要不要多聊幾句。', probability: 0.1, oncePerGame: true, trigger: { actions: ['exercise', 'study', 'hang-out'] }, choices: [
+    { id: 'chat-briefly', label: '停下來聊近況', description: '多花一點時間，重新連結彼此近況。', requirements: {}, effects: { social: 3, happiness: 2, stress: -1 } },
+    { id: 'exchange-greeting', label: '互相問候後繼續行程', description: '短暫互動讓心情好一些，不打亂原本安排。', requirements: {}, effects: { social: 1, happiness: 1 } },
+    { id: 'keep-moving', label: '打聲招呼就先離開', description: '保留自己的時間，也沒有忽略對方。', requirements: {}, effects: { energy: 1, social: 1 } }
+  ] },
+  { id: 'random-open-study-space', kind: 'random', category: 'academics', title: '意外找到安靜的空間', description: '原本以為沒有座位，轉個彎卻發現一處安靜的空間正好空著。', probability: 0.1, oncePerGame: true, trigger: { actions: ['study', 'attend-class'] }, choices: [
+    { id: 'use-the-quiet-space', label: '趁空檔整理筆記', description: '安靜環境讓你更容易集中精神。', requirements: { minEnergy: 8 }, effects: { energy: -3, academic: 3, stress: -1 } },
+    { id: 'take-a-short-break', label: '先坐下休息一下', description: '短暫歇腳後再繼續今天的安排。', requirements: {}, effects: { energy: 4, stress: -2 } }
+  ] },
+  { id: 'random-campus-flyer', kind: 'random', category: 'campus_life', title: '收到一張活動傳單', description: '有人遞來一張校園活動傳單，活動內容看起來和你的興趣有些關聯。', probability: 0.08, oncePerGame: true, trigger: { actions: ['attend-class', 'join-club-activity', 'hang-out'] }, choices: [
+    { id: 'save-flyer', label: '收下傳單看看時間', description: '留一個未來參加活動的可能。', requirements: {}, effects: { happiness: 1, social: 1 } },
+    { id: 'ask-about-event', label: '多問幾句活動內容', description: '了解活動資訊，也和現場的人聊了幾句。', requirements: {}, effects: { social: 2, happiness: 2, energy: -1 } },
+    { id: 'politely-decline', label: '婉拒並繼續行程', description: '專注完成原本的安排。', requirements: {}, effects: { academic: 1 } }
   ] }
 ];

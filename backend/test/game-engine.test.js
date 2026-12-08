@@ -49,14 +49,22 @@ test('event triggering is deterministic with injected random and honors once-per
   const event = selectTriggeredEvent(context, { random: () => 0 });
   assert.equal(event.id, 'rainy-morning');
   const { EVENT_DEFINITIONS } = await import('../src/config/eventDefinitions.js');
-  const allMainEventsUsed = new Set(EVENT_DEFINITIONS.filter((item) => item.kind !== 'special').map((item) => item.id));
-  assert.equal(selectTriggeredEvent(context, { random: () => 0, previouslyTriggered: allMainEventsUsed }), null);
+  const allEventsUsed = new Set(EVENT_DEFINITIONS.map((item) => item.id));
+  assert.equal(selectTriggeredEvent(context, { random: () => 0, previouslyTriggered: allEventsUsed }), null);
 });
 
 test('special events take priority over the main event pool when exceptional conditions match', () => {
   const state = { ...initializeState(), energy: 10, stress: 75 };
   const context = { action: ACTIONS.find((item) => item.id === 'attend-class'), beforeState: initializeState(), state };
   assert.equal(selectTriggeredEvent(context, { random: () => 0 }).id, 'energy-crash');
+});
+
+test('supplementary random events are separate and can appear when no main event triggers', async () => {
+  const { EVENT_DEFINITIONS } = await import('../src/config/eventDefinitions.js');
+  const mainEvents = EVENT_DEFINITIONS.filter((item) => item.kind !== 'special' && item.kind !== 'random');
+  const mainEventsUsed = new Set(mainEvents.map((item) => item.id));
+  const context = { action: ACTIONS.find((item) => item.id === 'exercise'), beforeState: initializeState(), state: initializeState() };
+  assert.equal(selectTriggeredEvent(context, { random: () => 0, previouslyTriggered: mainEventsUsed }).kind, 'random');
 });
 
 test('choice requirements reject unaffordable options', () => {
@@ -67,9 +75,11 @@ test('choice requirements reject unaffordable options', () => {
 
 test('game rules define exactly twenty main events and keep special events separate', async () => {
   const { EVENT_DEFINITIONS } = await import('../src/config/eventDefinitions.js');
-  const mainEvents = EVENT_DEFINITIONS.filter((event) => event.kind !== 'special');
+  const mainEvents = EVENT_DEFINITIONS.filter((event) => event.kind !== 'special' && event.kind !== 'random');
   const specialEvents = EVENT_DEFINITIONS.filter((event) => event.kind === 'special');
+  const randomEvents = EVENT_DEFINITIONS.filter((event) => event.kind === 'random');
   assert.equal(mainEvents.length, 20);
   assert.ok(specialEvents.length >= 1);
+  assert.ok(randomEvents.length >= 1);
   assert.ok(EVENT_DEFINITIONS.every((event) => event.choices.length >= 2 && event.choices.length <= 4));
 });

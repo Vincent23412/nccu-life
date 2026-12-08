@@ -1,6 +1,6 @@
 # University Student Simulator — Phase 2
 
-以國立政治大學校園生活為背景的大學生模擬器。Phase 2 提供 PostgreSQL 持久化存檔、回合行動與時間推進、狀態數值、20 個主要條件事件，以及符合特殊狀態時額外觸發的事件。知識匯入和可選的 OpenAI 敘事／Embedding 連接仍保留。
+以國立政治大學校園生活為背景的大學生模擬器。Phase 2 提供 PostgreSQL 持久化存檔、回合行動與時間推進、20 個主要事件題目，以及不計入 20 題的額外隨機事件和特殊條件事件。知識匯入和可選的 OpenAI 敘事／Embedding 連接仍保留。
 
 ## Technology Stack
 

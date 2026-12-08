@@ -29,7 +29,7 @@ Event choices follow the same game lock, then lock the event row. A choice must 
 
 ## Event selection
 
-The catalog contains exactly 20 main events plus a separate special-event pool. The engine evaluates special-event conditions first, such as a combined low-energy/high-stress state or nearly depleted funds. When no special event qualifies, it evaluates the main pool. If multiple events in the active pool qualify, one event is selected proportionally to its configured trigger probability, avoiding the previous array-order bias. A single action opens at most one event, which keeps the existing pending-event/choice flow intact. Event IDs are recorded and once-per-game rules prevent repeat triggers.
+The catalog contains exactly 20 main event questions, plus separate supplementary-random and special-condition pools. The engine evaluates exceptional special conditions first, such as a combined low-energy/high-stress state or nearly depleted funds. If no special event triggers, it evaluates the 20-question main pool; if no main event triggers, it can evaluate the supplementary random pool. These additional random and special events are not counted among the 20 main questions. If multiple events in a pool qualify, one is selected proportionally to its configured trigger probability, avoiding array-order bias. A single action opens at most one event, which keeps the existing pending-event/choice flow intact. Event IDs are recorded and once-per-game rules prevent repeat triggers.
 
 ## Persistence and migrations
 
