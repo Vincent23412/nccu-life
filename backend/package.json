@@ -9,7 +9,8 @@
     "seed:knowledge": "node scripts/seed-knowledge.js",
     "seed:embeddings": "node scripts/seed-embeddings.js",
     "test": "node --test test/*.test.js",
-    "test:integration": "RUN_DB_TESTS=true node --test test/game.integration.test.js"
+    "test:integration": "RUN_DB_TESTS=true node --test test/game.integration.test.js",
+    "test:ai": "node scripts/test-ai.js"
   },
   "dependencies": {
     "dotenv": "^16.4.7",

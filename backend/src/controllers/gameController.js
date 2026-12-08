@@ -1,4 +1,6 @@
 import { gameService } from '../services/gameService.js';
+import { aiService } from '../services/aiService.js';
+import { ragService } from '../services/ragService.js';
 
 const success = (res, data, status = 200) => res.status(status).json({ success: true, data });
 const failure = (res, status, code, message) => res.status(status).json({ success: false, error: { code, message } });
@@ -41,5 +43,32 @@ export const gameController = {
     const requestId = req.get('Idempotency-Key') || null;
     const result = await gameService.act(req.params.gameId, actionId.trim(), requestId);
     return result ? success(res, result) : notFound(res);
+  }),
+
+  narrative: wrap(async (req, res) => {
+    const game = await gameService.get(req.params.gameId);
+    if (!game) return notFound(res);
+    const query = `政大校園生活。玩家位於${game.state.location}，目前${game.state.semester}第${game.state.week}週${game.state.period}，剛才的行動是${game.actionHistory[0]?.actionName || '自由活動'}。`;
+    let retrievedContext = [];
+    try {
+      retrievedContext = await ragService.retrieve(query, 5);
+    } catch (error) {
+      console.warn('Narrative RAG retrieval failed; continuing without retrieved context:', error.code || error.message);
+    }
+    let result;
+    try {
+      result = await aiService.generateStory({
+        playerState: game.state,
+        gameTime: { semester: game.state.semester, week: game.state.week, day: game.state.day, period: game.state.period },
+        location: game.state.location,
+        action: game.actionHistory[0]?.actionName || '自由活動',
+        retrievedContext,
+        rules: '只生成敘事，不得改動遊戲數值或虛構具體校務規定。'
+      });
+    } catch (error) {
+      error.code ||= 'AI_PROVIDER_ERROR';
+      throw error;
+    }
+    return success(res, { ...result, ragChunks: retrievedContext.length });
   })
 };

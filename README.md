@@ -71,7 +71,8 @@ Open <http://localhost:5173>. Nginx API entry point is <http://localhost:8080/ap
 | `DATABASE_URL` | `postgresql://simulator:change_me@postgres:5432/university_simulator` | Backend connection string |
 | `REDIS_URL` | `redis://redis:6379` | Backend Redis connection string |
 | `LLM_PROVIDER` | `openai` | Provider selection |
-| `OPENAI_API_KEY` | empty | Backend-only key |
+| `API_KEY` / `OPENAI_API_KEY` | empty | Backend-only provider key; `API_KEY` takes precedence |
+| `OPENAI_BASE_URL` | `https://api.openai.com/v1` | OpenAI-compatible endpoint; for MYAI168 use `https://www.myai168.com/tw/api/openai/v1` |
 | `LLM_MODEL` | `gpt-4o-mini` | Configurable chat model |
 | `EMBEDDING_MODEL` | `text-embedding-3-small` | Configurable embedding model |
 | `EMBEDDING_DIMENSIONS` | `1536` | Must match the database vector schema and index |
@@ -91,7 +92,7 @@ The knowledge files contain 108 entries. In addition to the original campus, aca
 docker compose exec backend npm run seed:knowledge
 ```
 
-To generate real embeddings, set `AI_ENABLED=true` and `OPENAI_API_KEY` in `.env`, recreate the backend so it receives updated settings, then run:
+To generate real embeddings, set `AI_ENABLED=true` and `API_KEY` (or `OPENAI_API_KEY`) in `.env`, recreate the backend so it receives updated settings, then run:
 
 ```sh
 docker compose exec backend npm run seed:embeddings
@@ -102,6 +103,8 @@ The knowledge import is idempotent by document ID and separately upserts chunks.
 ## API
 
 See [docs/api.md](docs/api.md) and [OpenAPI 3.1 spec](docs/openapi.yaml) for endpoint payloads, response shapes, and errors. Game creation, actions, and event choices persist in PostgreSQL. Actions accept an optional `Idempotency-Key` header for safe retries. No authentication is implemented.
+
+The game screen's **AI 校園旁白** button calls `POST /api/games/{gameId}/narrative` and displays the provider/model from a real response. For MYAI168, configure `API_KEY`, `OPENAI_BASE_URL=https://www.myai168.com/tw/api/openai/v1`, and `AI_ENABLED=true`; keep the key in the backend environment. Verify the provider connection with `docker compose exec backend npm run test:ai`. This request consumes provider credits.
 
 Run the rule-engine tests from the repository root:
 
@@ -125,7 +128,7 @@ Redis uses AOF persistence (`appendonly yes`, `appendfsync everysec`) and a name
 - **Backend unhealthy:** inspect `docker compose logs backend postgres redis`; database/Redis readiness is required before backend startup.
 - **Schema changes do not appear:** check backend logs for migration errors. Migrations run at backend startup; initialization SQL only runs on an empty database volume.
 - **Port conflict:** change `NGINX_PORT` in `.env`, then restart Compose.
-- **No AI response:** expected while `AI_ENABLED=false`; configure the backend key and set true only when you want API usage.
+- **AI request fails:** run `docker compose exec backend npm run test:ai`; check that the account has a valid provider developer key, the model is supported by the configured endpoint, and `AI_ENABLED=true`.
 - **Embedding dimension mismatch:** schema is `vector(1536)`. Change the SQL vector dimension and HNSW index in a coordinated migration before changing the environment variable.
 
 ## Current Scope and Next Phase

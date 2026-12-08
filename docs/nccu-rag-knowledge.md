@@ -31,7 +31,7 @@
 docker compose exec backend npm run seed:knowledge
 ```
 
-同一 ID 會更新既有文件及 chunks，因此可重複執行。Embedding 另行執行，須在 `.env` 設定 `AI_ENABLED=true` 和有效的 `OPENAI_API_KEY`：
+同一 ID 會更新既有文件及 chunks，因此可重複執行。Embedding 另行執行，須在 `.env` 設定 `AI_ENABLED=true` 和有效的 `API_KEY`（或 `OPENAI_API_KEY`）：
 
 ```sh
 docker compose exec backend npm run seed:embeddings

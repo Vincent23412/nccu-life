@@ -12,6 +12,8 @@ const days = ['星期一', '星期二', '星期三', '星期四', '星期五', '
 let busy = false;
 let actionError = '';
 let latestChanges = null;
+let currentGame = null;
+let aiNarrative = null;
 
 function esc(value = '') {
   return String(value).replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
@@ -35,6 +37,7 @@ function eventMarkup(event) {
 }
 
 function renderGame(game) {
+  currentGame = game;
   start.hidden = true;
   screen.hidden = false;
   const { state, player } = game;
@@ -56,11 +59,12 @@ function renderGame(game) {
   screen.innerHTML = `
     <div class="game-top">
       <div><div class="eyebrow">${esc(state.semester)} · 第 ${state.week} 週 · ${esc(weekday)} · ${esc(state.period)}</div><h2>嗨，${esc(player.name)}</h2><p>${esc(player.department)} · 大${player.academicYear}　／　${esc(state.location)}</p></div>
-      <div class="game-controls"><button id="refresh-game" class="quiet" ${busy ? 'disabled' : ''}>更新狀態</button><button id="delete-game" class="danger-quiet" ${busy ? 'disabled' : ''}>刪除存檔</button></div>
+      <div class="game-controls"><button id="generate-narrative" class="quiet" ${busy ? 'disabled' : ''}>AI 校園旁白</button><button id="refresh-game" class="quiet" ${busy ? 'disabled' : ''}>更新狀態</button><button id="delete-game" class="danger-quiet" ${busy ? 'disabled' : ''}>刪除存檔</button></div>
     </div>
     <div class="stats">${Object.entries(labels).map(([key, label]) => `<div class="stat"><span>${label}</span><b>${esc(state[key])}${key === 'money' ? ' 元' : ''}</b></div>`).join('')}</div>
     ${renderChanges(latestChanges)}
     ${eventMarkup(current)}
+    ${aiNarrative ? `<article class="ai-narrative"><div class="eyebrow">${esc(aiNarrative.provider)} · ${esc(aiNarrative.model)} · RAG ${esc(aiNarrative.ragChunks || 0)} 段</div><p>${esc(aiNarrative.text)}</p></article>` : ''}
     ${actionError ? `<p class="error action-error">${esc(actionError)}</p>` : ''}
     <div class="columns">
       <section class="panel"><h3>${pending ? '選擇如何回應' : '接下來要做什麼？'}</h3>${pending ? choiceContent : actionContent}</section>
@@ -69,6 +73,7 @@ function renderGame(game) {
     <p class="muted note">遊戲進度已儲存於 PostgreSQL。事件結果由遊戲規則處理，時間與數值由後端管理。</p>`;
 
   document.querySelector('#refresh-game').onclick = () => loadGame(game.gameId);
+  document.querySelector('#generate-narrative').onclick = () => generateNarrative(game.gameId);
   document.querySelector('#delete-game').onclick = () => deleteGame(game.gameId);
   document.querySelector('#back-home').onclick = showStart;
   screen.querySelectorAll('[data-action]').forEach((button) => {
@@ -81,6 +86,7 @@ function renderGame(game) {
 
 async function loadGame(id) {
   if (busy) return;
+  if (currentGame?.gameId !== id) aiNarrative = null;
   busy = true;
   actionError = '';
   screen.setAttribute('aria-busy', 'true');
@@ -149,6 +155,13 @@ async function chooseEvent(gameId, eventId, choiceId) {
   if (updatedGame) renderGame(updatedGame);
 }
 
+async function generateNarrative(gameId) {
+  await withBusy(async () => {
+    aiNarrative = await api.generateNarrative(gameId);
+  });
+  if (currentGame) renderGame(currentGame);
+}
+
 async function deleteGame(gameId) {
   await withBusy(async () => {
     await api.deleteGame(gameId);
@@ -192,6 +205,7 @@ form.addEventListener('submit', async (event) => {
     const game = await api.createGame(body);
     localStorage.setItem('gameId', game.gameId);
     latestChanges = null;
+    aiNarrative = null;
     busy = false;
     renderGame(game);
   } catch (error) {

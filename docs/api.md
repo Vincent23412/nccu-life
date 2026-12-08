@@ -79,6 +79,7 @@ Each available `Action` has `id`, `name`, `label`, `description`, `periods`, `av
 | DELETE | `/games/{gameId}` | 200 | Delete a game and its cascaded data |
 | GET | `/games/{gameId}/actions` | 200 | Get actions currently legal for the state |
 | POST | `/games/{gameId}/actions` | 200 | Apply one action in a database transaction |
+| POST | `/games/{gameId}/narrative` | 200 | Generate an on-demand AI campus narration for the current save |
 | GET | `/games/{gameId}/events` | 200 | Get event history, newest first |
 | GET | `/games/{gameId}/events/current` | 200 | Get current event or `null` |
 | POST | `/games/{gameId}/events/{eventId}/choices` | 200 | Resolve a pending event choice |
@@ -196,6 +197,17 @@ Errors:
 - `409 EVENT_PENDING`: resolve the pending event first.
 - `404 GAME_NOT_FOUND`: no saved game has that UUID.
 
+### `POST /games/{gameId}/narrative`
+
+Generate a short Traditional Chinese campus narration from the current game state. Unlike rule events, this endpoint calls the configured AI provider and does not modify game state. It returns `provider`, `model`, `usage`, `ragChunks`, and `mock: false` on a real model response. If the knowledge base has embeddings, up to five matching chunks are included; otherwise the narration still works without RAG context. AI must be enabled and configured; provider errors (such as invalid credentials or unsupported model IDs) are returned to the caller.
+
+Request body may be `{}`. The in-game “AI 校園旁白” button calls this endpoint. Provider usage may consume MyAI credits or other configured provider quota.
+
+```sh
+curl -sS -X POST "http://localhost:8080/api/games/${GAME_ID}/narrative" \
+  -H 'Content-Type: application/json' -d '{}'
+```
+
 ### `GET /games/{gameId}/events`
 
 Return all events for the game, newest first. Events include their public choice descriptions and whether each choice is currently available. Internal choice effects and resource thresholds are not exposed.
@@ -240,6 +252,8 @@ Errors:
 | 404 | `ROUTE_NOT_FOUND` | API path does not exist |
 | 409 | `EVENT_PENDING` | Resolve event before another action |
 | 409 | `EVENT_ALREADY_RESOLVED` | A resolved event cannot be selected again |
+| 401 | `AI_PROVIDER_ERROR` | The configured AI provider rejected the request; check developer key and model |
+| 503 | `AI_DISABLED` / `AI_NOT_CONFIGURED` | AI is disabled or no provider key is configured |
 | 500 | `INTERNAL_ERROR` | Unexpected server error; internal details are not returned |
 
 ## curl Examples

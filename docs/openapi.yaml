@@ -166,6 +166,37 @@ paths:
                       data: { type: array, items: { $ref: '#/components/schemas/Event' } }
         '400': { $ref: '#/components/responses/InvalidGameId' }
         '404': { $ref: '#/components/responses/GameNotFound' }
+  /games/{gameId}/narrative:
+    parameters:
+      - $ref: '#/components/parameters/GameId'
+    post:
+      tags: [Games]
+      operationId: generateGameNarrative
+      summary: Generate an on-demand AI narration for the current game
+      description: Calls the configured AI provider and does not change persisted game state. May consume provider credits.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false }
+      responses:
+        '200':
+          description: Real AI generated text
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NarrativeResponse' }
+        '400': { $ref: '#/components/responses/InvalidGameId' }
+        '401':
+          description: The AI provider rejected its API key
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '404': { $ref: '#/components/responses/GameNotFound' }
+        '503':
+          description: AI is disabled or not configured
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
   /games/{gameId}/events/current:
     parameters:
       - $ref: '#/components/parameters/GameId'
@@ -407,6 +438,21 @@ components:
                 action: { type: object, additionalProperties: true }
                 changes: { type: object, additionalProperties: true }
                 triggeredEvent: { anyOf: [{ $ref: '#/components/schemas/Event' }, { type: 'null' }] }
+    NarrativeResponse:
+      allOf:
+        - $ref: '#/components/schemas/SuccessEnvelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [text, mock, provider, model]
+              properties:
+                text: { type: string }
+                mock: { type: boolean, const: false }
+                provider: { type: string }
+                model: { type: string }
+                usage: { anyOf: [{ type: object }, { type: 'null' }] }
+                ragChunks: { type: integer, minimum: 0 }
     ChoiceResultResponse:
       allOf:
         - $ref: '#/components/schemas/SuccessEnvelope'

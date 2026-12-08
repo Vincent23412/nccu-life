@@ -15,6 +15,7 @@ router.get('/:gameId', gameController.get);
 router.delete('/:gameId', gameController.delete);
 router.get('/:gameId/actions', gameController.actions);
 router.post('/:gameId/actions', gameController.act);
+router.post('/:gameId/narrative', gameController.narrative);
 router.use('/:gameId/events', eventRoutes);
 
 export default router;
