@@ -25,6 +25,9 @@ export const api = {
   choose: (id, eventId, choiceId) => request(`/games/${encodeURIComponent(id)}/events/${encodeURIComponent(eventId)}/choices`, {
     method: 'POST', body: JSON.stringify({ choiceId })
   }),
+  chooseCustom: (id, eventId, customDecision) => request(`/games/${encodeURIComponent(id)}/events/${encodeURIComponent(eventId)}/choices`, {
+    method: 'POST', body: JSON.stringify({ customDecision })
+  }),
   generateNarrative: (id) => request(`/games/${encodeURIComponent(id)}/narrative`, { method: 'POST', body: JSON.stringify({}) }),
   getEvents: (id) => request(`/games/${encodeURIComponent(id)}/events`),
   getCurrentEvent: (id) => request(`/games/${encodeURIComponent(id)}/events/current`)

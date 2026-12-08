@@ -1,5 +1,6 @@
 import { ACTIONS } from '../config/actions.js';
 import { gameRepository } from '../repositories/gameRepository.js';
+import { aiService } from './aiService.js';
 import { applyEffects, availableActions, calculateChanges, assertChoiceAvailable, GameRuleError, initializeState, progressTime, selectTriggeredEvent, serializeEvent, validateAction } from '../game/gameEngine.js';
 
 function stateTime(state) {
@@ -133,6 +134,52 @@ export function createGameService({ repository = gameRepository, random = Math.r
           changes: calculateChanges(stateBefore, nextState),
           event: resolvedEvent,
           eventResolved: true
+        };
+      });
+    },
+
+    async chooseCustom(gameId, eventId, customDecision) {
+      const snapshot = await repository.get(gameId);
+      if (!snapshot) return null;
+      const snapshotEvent = snapshot.events.find((item) => item.id === eventId);
+      if (!snapshotEvent) throw new GameRuleError('EVENT_NOT_FOUND', 'Event not found.', 404);
+      if (snapshotEvent.status !== 'pending') throw new GameRuleError('EVENT_ALREADY_RESOLVED', 'This event has already been resolved.', 409);
+
+      const outcome = await aiService.evaluateCustomDecision({
+        playerState: snapshot.state,
+        event: {
+          title: snapshotEvent.title,
+          description: snapshotEvent.description,
+          category: snapshotEvent.category,
+          choices: snapshotEvent.choices.map(({ id, label, description }) => ({ id, label, description }))
+        },
+        customDecision
+      });
+
+      return repository.withTransaction(async (client) => {
+        if (!await repository.lockGame(client, gameId)) return null;
+        const event = await repository.getEventForUpdate(client, gameId, eventId);
+        if (!event) throw new GameRuleError('EVENT_NOT_FOUND', 'Event not found.', 404);
+        if (event.status !== 'pending') throw new GameRuleError('EVENT_ALREADY_RESOLVED', 'This event has already been resolved.', 409);
+
+        const game = await repository.load(client, gameId);
+        const choiceCaps = { money: [-Math.min(500, game.state.money), 500], energy: [-10, 10], stress: [-10, 10], happiness: [-10, 10], academic: [-10, 10], social: [-10, 10] };
+        const effects = Object.fromEntries(Object.entries(choiceCaps).map(([key, [min, max]]) => [key, Math.max(min, Math.min(max, outcome.effects[key]))]));
+        const choice = { id: 'custom-decision', label: customDecision, description: outcome.narrative, requirements: {}, effects };
+        const storedChoices = typeof event.choices === 'string' ? JSON.parse(event.choices) : event.choices;
+        const nextState = applyEffects(game.state, effects);
+        await repository.saveState(client, gameId, nextState, game.player.academicYear);
+        await repository.resolveEvent(client, eventId, choice.id, calculateChanges(game.state, nextState), [...storedChoices, choice]);
+
+        const updatedGame = serializeGame(await repository.load(client, gameId));
+        const resolvedEvent = updatedGame.events.find((item) => item.id === eventId);
+        return {
+          game: updatedGame,
+          choice: { id: choice.id, label: choice.label, description: choice.description },
+          changes: calculateChanges(game.state, nextState),
+          event: resolvedEvent,
+          eventResolved: true,
+          customDecision: true
         };
       });
     }

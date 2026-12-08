@@ -26,10 +26,10 @@ services:
       LLM_PROVIDER: ${LLM_PROVIDER:-openai}
       API_KEY: ${API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
-      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
-      LLM_MODEL: ${LLM_MODEL:-gpt-4o-mini}
-      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-text-embedding-3-small}
-      EMBEDDING_DIMENSIONS: ${EMBEDDING_DIMENSIONS:-1536}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://www.myai168.com/nccu/api/openai/v1}
+      LLM_MODEL: ${LLM_MODEL:-gpt-6.1-sol}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-voyage-4-large}
+      EMBEDDING_DIMENSIONS: ${EMBEDDING_DIMENSIONS:-1024}
       AI_ENABLED: ${AI_ENABLED:-false}
     depends_on:
       postgres: {condition: service_healthy}

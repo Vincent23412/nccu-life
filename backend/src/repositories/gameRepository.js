@@ -141,7 +141,7 @@ export const gameRepository = {
     return rows[0] || null;
   },
 
-  async resolveEvent(client, eventId, choiceId, effects) {
-    await client.query(`UPDATE game_events SET status='resolved',choice_id=$2,effects=$3,resolved_at=now() WHERE id=$1`, [eventId,choiceId,effects]);
+  async resolveEvent(client, eventId, choiceId, effects, choices = null) {
+    await client.query(`UPDATE game_events SET status='resolved',choice_id=$2,effects=$3,choices=COALESCE($4::jsonb,choices),resolved_at=now() WHERE id=$1`, [eventId,choiceId,effects,choices === null ? null : JSON.stringify(choices)]);
   }
 };

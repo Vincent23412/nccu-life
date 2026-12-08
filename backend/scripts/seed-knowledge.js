@@ -30,7 +30,7 @@ try {
       const metadata={tags:row.tags,locations:row.locations,credibility:row.credibility||null,safe_as_fact:row.safe_as_fact??row.verified,source_urls:row.source_urls|| (row.source_url?[row.source_url]:[])};
       await pool.query(`INSERT INTO knowledge_documents(id,category,title,content,metadata,source_type,source_url,verified) VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(id) DO UPDATE SET category=EXCLUDED.category,title=EXCLUDED.title,content=EXCLUDED.content,metadata=EXCLUDED.metadata,source_type=EXCLUDED.source_type,source_url=EXCLUDED.source_url,verified=EXCLUDED.verified,updated_at=now()`,[row.id,row.category,row.title,row.content,metadata,row.source_type,row.source_url,row.verified]);
       const chunks=chunkContent(row.content);
-      for(let i=0;i<chunks.length;i++) await pool.query('INSERT INTO knowledge_chunks(document_id,chunk_index,content,metadata) VALUES($1,$2,$3,$4) ON CONFLICT(document_id,chunk_index) DO UPDATE SET embedding=CASE WHEN knowledge_chunks.content IS DISTINCT FROM EXCLUDED.content THEN NULL ELSE knowledge_chunks.embedding END,content=EXCLUDED.content,metadata=EXCLUDED.metadata',[row.id,i,chunks[i].trim(),metadata]);
+      for(let i=0;i<chunks.length;i++) await pool.query('INSERT INTO knowledge_chunks(document_id,chunk_index,content,metadata) VALUES($1,$2,$3,$4) ON CONFLICT(document_id,chunk_index) DO UPDATE SET embedding_1024=CASE WHEN knowledge_chunks.content IS DISTINCT FROM EXCLUDED.content THEN NULL ELSE knowledge_chunks.embedding_1024 END,content=EXCLUDED.content,metadata=EXCLUDED.metadata',[row.id,i,chunks[i].trim(),metadata]);
       await pool.query('DELETE FROM knowledge_chunks WHERE document_id=$1 AND chunk_index >= $2',[row.id,chunks.length]); count++;
     }
   }

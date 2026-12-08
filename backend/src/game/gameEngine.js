@@ -112,7 +112,7 @@ function matchesTrigger(definition, { action, beforeState, state }) {
   if (trigger.maxStress !== undefined && state.stress > trigger.maxStress) return false;
   if (trigger.maxEnergy !== undefined && state.energy > trigger.maxEnergy) return false;
   if (trigger.maxMoney !== undefined && state.money > trigger.maxMoney) return false;
-  if (trigger.minMoney !== undefined && state.money > trigger.minMoney) return false;
+  if (trigger.minMoney !== undefined && state.money < trigger.minMoney) return false;
   return true;
 }
 

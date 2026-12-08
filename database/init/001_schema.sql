@@ -18,9 +18,9 @@ CREATE TABLE IF NOT EXISTS knowledge_documents (
  id TEXT PRIMARY KEY, category TEXT NOT NULL, title TEXT NOT NULL, content TEXT NOT NULL, metadata JSONB NOT NULL DEFAULT '{}', source_type TEXT NOT NULL, source_url TEXT, verified BOOLEAN NOT NULL DEFAULT false, created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE TABLE IF NOT EXISTS knowledge_chunks (
- id UUID PRIMARY KEY DEFAULT gen_random_uuid(), document_id TEXT NOT NULL REFERENCES knowledge_documents(id) ON DELETE CASCADE, chunk_index INTEGER NOT NULL, content TEXT NOT NULL, embedding vector(1536), metadata JSONB NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), UNIQUE(document_id, chunk_index)
+ id UUID PRIMARY KEY DEFAULT gen_random_uuid(), document_id TEXT NOT NULL REFERENCES knowledge_documents(id) ON DELETE CASCADE, chunk_index INTEGER NOT NULL, content TEXT NOT NULL, embedding_1024 vector(1024), metadata JSONB NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), UNIQUE(document_id, chunk_index)
 );
 CREATE INDEX IF NOT EXISTS idx_games_updated ON games(updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_game_events_game_created ON game_events(game_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_knowledge_documents_category ON knowledge_documents(category);
-CREATE INDEX IF NOT EXISTS idx_knowledge_chunks_embedding ON knowledge_chunks USING hnsw (embedding vector_cosine_ops) WHERE embedding IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_knowledge_chunks_embedding_1024 ON knowledge_chunks USING hnsw (embedding_1024 vector_cosine_ops) WHERE embedding_1024 IS NOT NULL;

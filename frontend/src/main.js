@@ -33,7 +33,8 @@ function renderChanges(changes) {
 
 function eventMarkup(event) {
   if (!event) return '<article class="story"><div class="eyebrow">CAMPUS LIFE</div><h3>新的一天開始了</h3><p>選一個行動，看看今天會遇到什麼。</p></article>';
-  return `<article class="story ${event.status === 'pending' ? 'story-pending' : ''}"><div class="eyebrow">${event.status === 'pending' ? 'EVENT · 待處理' : esc(event.category || 'STORY')}</div><h3>${esc(event.title)}</h3><p>${esc(event.description)}</p>${event.status === 'resolved' && event.choiceId ? `<small class="muted-light">已選擇：${esc(event.choiceId)}</small>` : ''}</article>`;
+  const selectedChoice = event.choices?.find((choice) => choice.id === event.choiceId);
+  return `<article class="story ${event.status === 'pending' ? 'story-pending' : ''}"><div class="eyebrow">${event.status === 'pending' ? 'EVENT · 待處理' : esc(event.category || 'STORY')}</div><h3>${esc(event.title)}</h3><p>${esc(event.description)}</p>${selectedChoice ? `<div class="selected-choice"><b>你的決定：${esc(selectedChoice.label)}</b><p>${esc(selectedChoice.description)}</p></div>` : event.status === 'resolved' && event.choiceId ? `<small class="muted-light">已選擇：${esc(event.choiceId)}</small>` : ''}</article>`;
 }
 
 function renderGame(game) {
@@ -53,6 +54,9 @@ function renderGame(game) {
   const choiceContent = pending?.choices?.length
     ? `<div class="choices">${pending.choices.map((choice) => `<button class="choice" data-choice="${esc(choice.id)}" ${busy || !choice.available ? 'disabled' : ''}><b>${esc(choice.label)}</b><small>${esc(choice.description)}</small>${!choice.available ? '<small class="choice-unavailable">目前資源不足</small>' : ''}</button>`).join('')}</div>`
     : '';
+  const customDecisionContent = pending
+    ? `<form id="custom-decision-form" class="custom-decision"><label for="custom-decision-input">自己決定怎麼做</label><textarea id="custom-decision-input" name="customDecision" rows="3" minlength="3" maxlength="280" required placeholder="描述你想採取的做法，AI 會依事件與目前狀態判斷結果（3–280 字）"></textarea><button class="primary" type="submit" ${busy ? 'disabled' : ''}>提交自訂決定</button></form>`
+    : '';
   const historyItems = (game.actionHistory || []).slice(0, 8).map((item) => `<article class="history-item"><b>${esc(item.actionName)}</b><span>${esc(item.periodBefore)} → ${esc(item.periodAfter)}</span></article>`).join('');
   const eventItems = (game.events || []).slice(0, 8).map((item) => `<article class="history-item"><b>${esc(item.title)}</b><span>${item.status === 'pending' ? '待處理' : '已完成'}</span></article>`).join('');
 
@@ -67,7 +71,7 @@ function renderGame(game) {
     ${aiNarrative ? `<article class="ai-narrative"><div class="eyebrow">${esc(aiNarrative.provider)} · ${esc(aiNarrative.model)} · RAG ${esc(aiNarrative.ragChunks || 0)} 段</div><p>${esc(aiNarrative.text)}</p></article>` : ''}
     ${actionError ? `<p class="error action-error">${esc(actionError)}</p>` : ''}
     <div class="columns">
-      <section class="panel"><h3>${pending ? '選擇如何回應' : '接下來要做什麼？'}</h3>${pending ? choiceContent : actionContent}</section>
+      <section class="panel"><h3>${pending ? '選擇如何回應' : '接下來要做什麼？'}</h3>${pending ? `${choiceContent}${customDecisionContent}` : actionContent}</section>
       <section class="panel"><div class="section-heading"><h3>最近發生</h3><button id="back-home" class="quiet" ${busy ? 'disabled' : ''}>存檔列表</button></div><div class="history">${eventItems || '<p class="muted">目前還沒有事件紀錄。</p>'}</div><h3 class="subheading">行動紀錄</h3><div class="history">${historyItems || '<p class="muted">今天還沒有執行行動。</p>'}</div></section>
     </div>
     <p class="muted note">遊戲進度已儲存於 PostgreSQL。事件結果由遊戲規則處理，時間與數值由後端管理。</p>`;
@@ -82,6 +86,12 @@ function renderGame(game) {
   screen.querySelectorAll('[data-choice]').forEach((button) => {
     button.onclick = () => chooseEvent(game.gameId, pending.id, button.dataset.choice);
   });
+  const customDecisionForm = screen.querySelector('#custom-decision-form');
+  if (customDecisionForm) customDecisionForm.onsubmit = (event) => {
+    event.preventDefault();
+    const customDecision = new FormData(customDecisionForm).get('customDecision').trim();
+    submitCustomDecision(game.gameId, pending.id, customDecision);
+  };
 }
 
 async function loadGame(id) {
@@ -106,21 +116,21 @@ async function loadGame(id) {
   if (game) renderGame(game);
 }
 
-async function withBusy(operation) {
+async function withBusy(operation, message = '正在處理請求…') {
   if (busy) return;
   busy = true;
   actionError = '';
-  renderBusyState();
+  renderBusyState(message);
   try { await operation(); }
   catch (error) { actionError = error.message; }
   finally { busy = false; }
 }
 
-function renderBusyState() {
-  screen.querySelectorAll('button').forEach((button) => { button.disabled = true; });
+function renderBusyState(message) {
+  screen.querySelectorAll('button, textarea, input, select').forEach((control) => { control.disabled = true; });
   const active = document.createElement('p');
   active.className = 'muted loading-message';
-  active.textContent = '正在儲存遊戲進度…';
+  active.textContent = message;
   screen.prepend(active);
 }
 
@@ -155,10 +165,31 @@ async function chooseEvent(gameId, eventId, choiceId) {
   if (updatedGame) renderGame(updatedGame);
 }
 
+async function submitCustomDecision(gameId, eventId, customDecision) {
+  let updatedGame = null;
+  await withBusy(async () => {
+    const result = await api.chooseCustom(gameId, eventId, customDecision);
+    latestChanges = result.changes;
+    updatedGame = result.game;
+  }, 'AI 正在判斷你的決定…');
+  if (!updatedGame) {
+    const message = actionError;
+    try { updatedGame = await api.getGame(gameId); } catch {}
+    actionError = message;
+  }
+  if (updatedGame) {
+    renderGame(updatedGame);
+    if (actionError && updatedGame.pendingEvent?.id === eventId) {
+      const input = screen.querySelector('#custom-decision-input');
+      if (input) input.value = customDecision;
+    }
+  }
+}
+
 async function generateNarrative(gameId) {
   await withBusy(async () => {
     aiNarrative = await api.generateNarrative(gameId);
-  });
+  }, '正在生成 AI 校園旁白…');
   if (currentGame) renderGame(currentGame);
 }
 

@@ -1,38 +1,38 @@
 openapi: 3.1.0
 info:
-  title: University Student Simulator API
+  title: 政大大學生模擬器 API
   version: 2.0.0
-  description: PostgreSQL-backed Phase 2 API for the NCCU student life game.
+  description: 政大校園生活模擬器的 API，以 PostgreSQL 保存遊戲資料。
 servers:
   - url: http://localhost:8080/api
-    description: Local Nginx API gateway
+    description: 本機 Nginx API 閘道
 tags:
-  - name: Health
-  - name: Games
-  - name: Actions
-  - name: Events
+  - name: 健康檢查
+  - name: 遊戲
+  - name: 行動
+  - name: 事件
 paths:
   /health:
     get:
-      tags: [Health]
+      tags: [健康檢查]
       operationId: getHealth
-      summary: Check backend and dependency health
+      summary: 檢查後端與依賴服務健康狀態
       responses:
         '200':
-          description: PostgreSQL and Redis are reachable
+          description: PostgreSQL 與 Redis 均可連線
           content:
             application/json:
               schema: { $ref: '#/components/schemas/HealthResponse' }
         '503':
-          description: PostgreSQL or Redis is unavailable
+          description: PostgreSQL 或 Redis 無法使用
           content:
             application/json:
               schema: { $ref: '#/components/schemas/DegradedHealthResponse' }
   /games:
     post:
-      tags: [Games]
+      tags: [遊戲]
       operationId: createGame
-      summary: Create and persist a game
+      summary: 建立並保存遊戲
       requestBody:
         required: true
         content:
@@ -41,18 +41,18 @@ paths:
             example: { playerName: 小明, department: 政治系, academicYear: 1 }
       responses:
         '201':
-          description: Game created with initial state
+          description: 已建立遊戲與初始狀態
           content:
             application/json:
               schema: { $ref: '#/components/schemas/GameResponse' }
         '400': { $ref: '#/components/responses/ValidationError' }
     get:
-      tags: [Games]
+      tags: [遊戲]
       operationId: listGames
-      summary: List persisted games
+      summary: 列出已保存的遊戲
       responses:
         '200':
-          description: Saved games, newest first
+          description: 已保存的遊戲，依建立時間由新到舊排列
           content:
             application/json:
               schema:
@@ -65,24 +65,24 @@ paths:
     parameters:
       - $ref: '#/components/parameters/GameId'
     get:
-      tags: [Games]
+      tags: [遊戲]
       operationId: getGame
-      summary: Load full game state and history
+      summary: 讀取完整遊戲狀態與紀錄
       responses:
         '200':
-          description: Persisted game
+          description: 已保存的遊戲資料
           content:
             application/json:
               schema: { $ref: '#/components/schemas/GameResponse' }
         '400': { $ref: '#/components/responses/InvalidGameId' }
         '404': { $ref: '#/components/responses/GameNotFound' }
     delete:
-      tags: [Games]
+      tags: [遊戲]
       operationId: deleteGame
-      summary: Delete a game and its related records
+      summary: 刪除遊戲及其關聯紀錄
       responses:
         '200':
-          description: Game deleted
+          description: 遊戲已刪除
           content:
             application/json:
               schema:
@@ -100,12 +100,12 @@ paths:
     parameters:
       - $ref: '#/components/parameters/GameId'
     get:
-      tags: [Actions]
+      tags: [行動]
       operationId: listGameActions
-      summary: Get actions available for current time and resources
+      summary: 取得符合目前時段與資源條件的行動
       responses:
         '200':
-          description: Available action definitions; empty when a pending event blocks actions
+          description: 可執行的行動定義；待處理事件會阻擋行動並回傳空陣列
           content:
             application/json:
               schema:
@@ -117,15 +117,15 @@ paths:
         '400': { $ref: '#/components/responses/InvalidGameId' }
         '404': { $ref: '#/components/responses/GameNotFound' }
     post:
-      tags: [Actions]
+      tags: [行動]
       operationId: executeGameAction
-      summary: Execute an action transactionally
-      description: Applies effects, advances time, records history and may create a pending rule-based event.
+      summary: 以資料庫交易執行行動
+      description: 套用行動效果、推進時間、記錄歷史，並可能建立待處理的規則事件。
       parameters:
         - name: Idempotency-Key
           in: header
           required: false
-          description: Reuse this key to safely retry the same action request for the same game.
+          description: 對同一遊戲重試相同行動請求時，重複使用此金鑰以避免重複套用效果。
           schema: { type: string, maxLength: 128 }
       requestBody:
         required: true
@@ -135,14 +135,14 @@ paths:
             example: { actionId: study }
       responses:
         '200':
-          description: Updated game, effective changes and any triggered event
+          description: 更新後的遊戲、實際數值變化及可能觸發的事件
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ActionResultResponse' }
         '400': { $ref: '#/components/responses/ActionError' }
         '404': { $ref: '#/components/responses/GameNotFound' }
         '409':
-          description: A pending event blocks ordinary actions
+          description: 待處理事件會阻擋一般行動
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -150,12 +150,12 @@ paths:
     parameters:
       - $ref: '#/components/parameters/GameId'
     get:
-      tags: [Events]
+      tags: [事件]
       operationId: listGameEvents
-      summary: Get event history, newest first
+      summary: 取得事件紀錄，依時間由新到舊排列
       responses:
         '200':
-          description: Public event history
+          description: 公開的事件紀錄
           content:
             application/json:
               schema:
@@ -170,10 +170,10 @@ paths:
     parameters:
       - $ref: '#/components/parameters/GameId'
     post:
-      tags: [Games]
+      tags: [遊戲]
       operationId: generateGameNarrative
-      summary: Generate an on-demand AI narration for the current game
-      description: Calls the configured AI provider and does not change persisted game state. May consume provider credits.
+      summary: 為目前遊戲生成 AI 旁白
+      description: 呼叫已設定的 AI 服務，不會修改已保存的遊戲狀態，且可能使用服務額度。
       requestBody:
         required: false
         content:
@@ -181,19 +181,19 @@ paths:
             schema: { type: object, additionalProperties: false }
       responses:
         '200':
-          description: Real AI generated text
+          description: AI 服務實際生成的文字
           content:
             application/json:
               schema: { $ref: '#/components/schemas/NarrativeResponse' }
         '400': { $ref: '#/components/responses/InvalidGameId' }
         '401':
-          description: The AI provider rejected its API key
+          description: AI 服務拒絕此 API 金鑰
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
         '404': { $ref: '#/components/responses/GameNotFound' }
         '503':
-          description: AI is disabled or not configured
+          description: AI 尚未啟用或完成設定
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -201,12 +201,12 @@ paths:
     parameters:
       - $ref: '#/components/parameters/GameId'
     get:
-      tags: [Events]
+      tags: [事件]
       operationId: getCurrentEvent
-      summary: Get the pending event or latest event
+      summary: 取得待處理事件或最近事件
       responses:
         '200':
-          description: Current event, or null when no event has occurred
+          description: 目前事件；若尚未發生事件則為 null
           content:
             application/json:
               schema:
@@ -226,37 +226,56 @@ paths:
       - name: eventId
         in: path
         required: true
-        description: UUID of a pending event belonging to the game.
+        description: 此遊戲中待處理事件的 UUID。
         schema: { type: string, format: uuid }
     post:
-      tags: [Events]
+      tags: [事件]
       operationId: chooseEventOption
-      summary: Resolve a pending event choice
-      description: Updates state and resolves the event in one transaction. Choice processing does not advance time.
+      summary: 選擇事件選項或提交自訂決定
+      description: 提供預設選項的 choiceId，或提供 3–280 字的 customDecision。AI 會評估自訂決定；後端驗證並限制數值變化後，在同一資料庫交易中更新狀態及解決事件。處理事件不會推進時間。
       requestBody:
         required: true
         content:
           application/json:
             schema: { $ref: '#/components/schemas/ChooseEventRequest' }
-            example: { choiceId: wait-for-shuttle }
+            examples:
+              predefined:
+                value: { choiceId: wait-for-shuttle }
+              custom:
+                value: { customDecision: "我先陪同學去服務台問清楚，再一起找另一條上山的路。" }
       responses:
         '200':
-          description: Resolved event and updated game
+          description: 已解決的事件與更新後的遊戲資料
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ChoiceResultResponse' }
         '400':
-          description: Invalid event ID, choice ID or insufficient resources
+          description: 事件 ID 或選項 ID 無效，或資源不足
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
         '404':
-          description: Game or event not found
+          description: 找不到遊戲或事件
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '401':
+          description: AI 服務拒絕自訂決定請求所使用的 API 金鑰
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
         '409':
-          description: Event was already resolved
+          description: 事件已經解決
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '502':
+          description: AI 回傳的自訂決定結果無法使用
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '503':
+          description: AI 尚未啟用或完成自訂決定所需的設定
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -266,28 +285,28 @@ components:
       name: gameId
       in: path
       required: true
-      description: UUID returned by POST /games
+      description: 由 POST /games 回傳的 UUID
       schema: { type: string, format: uuid }
   responses:
     InvalidGameId:
-      description: gameId is not a valid UUID
+      description: gameId 不是有效的 UUID
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ErrorResponse' }
           example: { success: false, error: { code: INVALID_GAME_ID, message: 'gameId must be a UUID.' } }
     GameNotFound:
-      description: Valid UUID does not identify a saved game
+      description: UUID 格式正確，但找不到對應的遊戲存檔
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ErrorResponse' }
           example: { success: false, error: { code: GAME_NOT_FOUND, message: 'Game not found' } }
     ValidationError:
-      description: Request body validation failed
+      description: 請求本文驗證失敗
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ErrorResponse' }
     ActionError:
-      description: Action invalid, unavailable, or missing resources
+      description: 行動無效、目前不可執行或所需資源不足
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -314,7 +333,7 @@ components:
       required: [playerName]
       properties:
         playerName: { type: string, minLength: 1 }
-        department: { type: string, description: Defaults to 未選擇; major is accepted as a legacy alias. }
+        department: { type: string, description: "預設為未選擇；major 是相容舊版的替代欄位。" }
         major: { type: string, deprecated: true }
         academicYear: { type: integer, minimum: 1, default: 1 }
     Player:
@@ -338,7 +357,7 @@ components:
         credits: { type: integer }
         semester: { type: string, enum: [第一學期, 第二學期] }
         week: { type: integer, minimum: 1, maximum: 18 }
-        day: { type: integer, minimum: 1, maximum: 7, description: 1 is Monday and 7 is Sunday. }
+        day: { type: integer, minimum: 1, maximum: 7, description: "1 代表星期一，7 代表星期日。" }
         period: { type: string, enum: [Morning, Afternoon, Evening, Night] }
         location: { type: string }
     Choice:
@@ -423,9 +442,13 @@ components:
         actionId: { type: string }
     ChooseEventRequest:
       type: object
-      required: [choiceId]
+      additionalProperties: false
       properties:
         choiceId: { type: string, minLength: 1 }
+        customDecision: { type: string, minLength: 3, maxLength: 280 }
+      oneOf:
+        - required: [choiceId]
+        - required: [customDecision]
     ActionResultResponse:
       allOf:
         - $ref: '#/components/schemas/SuccessEnvelope'
@@ -451,6 +474,7 @@ components:
                 mock: { type: boolean, const: false }
                 provider: { type: string }
                 model: { type: string }
+                finishReason: { type: string }
                 usage: { anyOf: [{ type: object }, { type: 'null' }] }
                 ragChunks: { type: integer, minimum: 0 }
     ChoiceResultResponse:
@@ -462,10 +486,11 @@ components:
               type: object
               properties:
                 game: { $ref: '#/components/schemas/Game' }
-                choice: { type: object, properties: { id: { type: string }, label: { type: string } } }
+                choice: { type: object, properties: { id: { type: string }, label: { type: string }, description: { type: string } } }
                 changes: { type: object, additionalProperties: true }
                 event: { $ref: '#/components/schemas/Event' }
                 eventResolved: { type: boolean, const: true }
+                customDecision: { type: boolean, const: true, description: "僅 AI 評估自訂決定時才會出現。" }
     HealthChecks:
       type: object
       required: [database, redis]

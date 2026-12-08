@@ -21,9 +21,17 @@ export const eventController = {
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(req.params.eventId)) {
       return failure(res, 400, 'INVALID_EVENT_ID', 'eventId must be a UUID');
     }
-    const choiceId = isObject(req.body) ? req.body.choiceId : undefined;
-    if (typeof choiceId !== 'string' || !choiceId.trim()) return failure(res, 400, 'VALIDATION_ERROR', 'choiceId is required');
-    const result = await eventService.choose(req.params.gameId, req.params.eventId, choiceId.trim());
+    const body = isObject(req.body) ? req.body : {};
+    const hasChoiceId = typeof body.choiceId === 'string' && Boolean(body.choiceId.trim());
+    const hasCustomDecision = typeof body.customDecision === 'string' && Boolean(body.customDecision.trim());
+    if (hasChoiceId === hasCustomDecision) return failure(res, 400, 'VALIDATION_ERROR', 'Provide either choiceId or customDecision.');
+    if (hasCustomDecision) {
+      const customDecision = body.customDecision.trim();
+      if (customDecision.length < 3 || customDecision.length > 280) return failure(res, 400, 'VALIDATION_ERROR', 'customDecision must be between 3 and 280 characters.');
+      const result = await eventService.chooseCustom(req.params.gameId, req.params.eventId, customDecision);
+      return result ? success(res, result) : notFound(res);
+    }
+    const result = await eventService.choose(req.params.gameId, req.params.eventId, body.choiceId.trim());
     return result ? success(res, result) : notFound(res);
   })
 };
