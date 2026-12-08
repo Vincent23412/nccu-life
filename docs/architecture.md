@@ -27,6 +27,10 @@ An action runs in one PostgreSQL transaction:
 
 Event choices follow the same game lock, then lock the event row. A choice must belong to that game, remain pending, and meet its current resource requirements. Applying the choice changes state without consuming another period; resolving the event and updating state happen in the same transaction. A second attempt to resolve the same event returns a conflict.
 
+## Event selection
+
+The catalog contains exactly 20 main events plus a separate special-event pool. The engine evaluates special-event conditions first, such as a combined low-energy/high-stress state or nearly depleted funds. When no special event qualifies, it evaluates the main pool. If multiple events in the active pool qualify, one event is selected proportionally to its configured trigger probability, avoiding the previous array-order bias. A single action opens at most one event, which keeps the existing pending-event/choice flow intact. Event IDs are recorded and once-per-game rules prevent repeat triggers.
+
 ## Persistence and migrations
 
 `database/init/001_schema.sql` initializes a fresh PostgreSQL volume with extensions and the base game and knowledge tables. On startup, `backend/src/config/migrate.js` applies sorted files from `database/migrations/` once, recording completed names in `schema_migrations`. Migration `002_core_game_engine.sql` extends existing tables and adds durable action history and idempotency support. It preserves the knowledge corpus.

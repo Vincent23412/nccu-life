@@ -110,18 +110,34 @@ function matchesTrigger(definition, { action, beforeState, state }) {
   if (trigger.maxWeek !== undefined && state.week > trigger.maxWeek) return false;
   if (trigger.minStress !== undefined && state.stress < trigger.minStress) return false;
   if (trigger.maxStress !== undefined && state.stress > trigger.maxStress) return false;
+  if (trigger.maxEnergy !== undefined && state.energy > trigger.maxEnergy) return false;
+  if (trigger.maxMoney !== undefined && state.money > trigger.maxMoney) return false;
   if (trigger.minMoney !== undefined && state.money > trigger.minMoney) return false;
   return true;
 }
 
 export function selectTriggeredEvent(context, { random = Math.random, previouslyTriggered = new Set() } = {}) {
-  for (const definition of EVENT_DEFINITIONS) {
-    if (definition.oncePerGame && previouslyTriggered.has(definition.id)) continue;
-    if (!matchesTrigger(definition, context)) continue;
-    if (random() >= definition.probability) continue;
-    return structuredClone(definition);
-  }
-  return null;
+  const eligible = EVENT_DEFINITIONS.filter((definition) => {
+    if (definition.oncePerGame && previouslyTriggered.has(definition.id)) return false;
+    return matchesTrigger(definition, context);
+  });
+  const chooseFromPool = (pool) => {
+    if (!pool.length) return null;
+    // Combine eligible probabilities into one roll, then choose proportionally
+    // so array order does not favor events listed earlier.
+    const noEventChance = pool.reduce((remaining, event) => remaining * (1 - event.probability), 1);
+    if (random() >= 1 - noEventChance) return null;
+    const weightTotal = pool.reduce((sum, event) => sum + event.probability, 0);
+    let selection = random() * weightTotal;
+    for (const event of pool) {
+      selection -= event.probability;
+      if (selection < 0) return structuredClone(event);
+    }
+    return structuredClone(pool.at(-1));
+  };
+
+  const special = chooseFromPool(eligible.filter((definition) => definition.kind === 'special'));
+  return special || chooseFromPool(eligible.filter((definition) => definition.kind !== 'special'));
 }
 
 export function serializeEvent(event, state) {

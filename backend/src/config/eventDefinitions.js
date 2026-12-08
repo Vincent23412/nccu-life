@@ -43,7 +43,7 @@ export const EVENT_DEFINITIONS = [
     { id: 'use-earplugs', label: '戴耳塞準備睡覺', description: '不引發衝突，睡眠品質略受影響。', requirements: {}, effects: { energy: 6, stress: 2 } },
     { id: 'study-elsewhere', label: '帶著書去公共空間', description: '避開噪音繼續讀書，但犧牲休息。', requirements: { minEnergy: 10 }, effects: { energy: -6, academic: 3, stress: 3 } }
   ] },
-  { id: 'low-budget', category: 'life', title: '月底生活費有點緊', description: '看了看錢包，你開始盤點接下來幾天的支出。', probability: 0.35, oncePerGame: true, trigger: { minMoney: 2500 }, choices: [
+  { id: 'low-budget', category: 'life', title: '月底生活費有點緊', description: '看了看錢包，你開始盤點接下來幾天的支出。', probability: 0.35, oncePerGame: true, trigger: { maxMoney: 2500 }, choices: [
     { id: 'plan-weekly-budget', label: '先排一份簡單預算', description: '花點時間規劃，焦慮感下降但娛樂變少。', requirements: {}, effects: { stress: -3, happiness: -1, academic: 1 } },
     { id: 'take-extra-shift', label: '詢問能否多排一班', description: '可能增加收入，也會消耗體力。', requirements: { minEnergy: 15 }, effects: { money: 500, energy: -12, stress: 3 } },
     { id: 'ask-family', label: '向家人商量支援', description: '短期壓力減少，但需要開口討論財務。', requirements: {}, effects: { money: 400, stress: -2, social: 1 } }
@@ -72,5 +72,40 @@ export const EVENT_DEFINITIONS = [
     { id: 'help-at-booth', label: '留下來幫忙顧攤', description: '多花體力，獲得參與感和人際交流。', requirements: {}, effects: { energy: -8, social: 5, happiness: 4 } },
     { id: 'walk-around', label: '逛逛活動攤位', description: '輕鬆感受氣氛，也可能認識新朋友。', requirements: { minMoney: 100 }, effects: { money: -100, social: 3, happiness: 5, energy: -2 } },
     { id: 'keep-plans', label: '照原本計畫去讀書', description: '維持自己的安排，錯過一些活動熱鬧。', requirements: {}, effects: { academic: 3, stress: 1, happiness: -2 } }
+  ] },
+  { id: 'course-announcement', category: 'academics', title: '課堂公布新的小作業', description: '下課前老師補充了一項短作業，你得決定何時安排進度。', probability: 0.2, oncePerGame: true, trigger: { actions: ['attend-class'], periods: ['Morning', 'Afternoon'] }, choices: [
+    { id: 'start-outline', label: '先列出作業大綱', description: '趁記憶清楚先整理方向，之後比較好接續。', requirements: { minEnergy: 8 }, effects: { energy: -4, academic: 3, stress: -1 } },
+    { id: 'ask-classmate', label: '和同學確認要求', description: '釐清細節，也多建立一點課堂互動。', requirements: {}, effects: { social: 2, academic: 1, stress: -1 } },
+    { id: 'schedule-later', label: '先記進行事曆', description: '保留現在的安排，但要記得之後回來處理。', requirements: {}, effects: { stress: 1, happiness: 1 } }
+  ] },
+  { id: 'cafeteria-sold-out', category: 'food', title: '想吃的餐點剛好賣完', description: '走到熟悉的攤位才發現招牌餐點售完了，你重新看看其他選擇。', probability: 0.2, oncePerGame: true, trigger: { actions: ['eat'] }, choices: [
+    { id: 'choose-set-meal', label: '改買店家的套餐', description: '多花一點錢，至少能好好吃一餐。', requirements: { minMoney: 150 }, effects: { money: -150, energy: 10, happiness: 3 } },
+    { id: 'buy-bread', label: '買份簡單麵包', description: '快速補充體力，省下部分生活費。', requirements: { minMoney: 40 }, effects: { money: -40, energy: 4, happiness: -1 } },
+    { id: 'try-another-shop', label: '多走幾步找其他店', description: '可能找到合胃口的餐點，但得多花一些力氣。', requirements: { minEnergy: 8, minMoney: 100 }, effects: { money: -100, energy: -3, happiness: 4, social: 1 } }
+  ] },
+  { id: 'club-room-booking', category: 'social', title: '社團教室臨時需要調整', description: '原本預定的活動空間有變，你和夥伴得快速想出替代安排。', probability: 0.2, oncePerGame: true, trigger: { actions: ['join-club-activity'] }, choices: [
+    { id: 'move-outdoors', label: '改到戶外集合', description: '活動照常進行，也讓大家多一點交流。', requirements: {}, effects: { social: 4, happiness: 2, energy: -3 } },
+    { id: 'use-common-area', label: '改用公共空間', description: '順利找到地方，但需要大家一起整理。', requirements: { minEnergy: 8 }, effects: { social: 2, academic: 1, energy: -4 } },
+    { id: 'reschedule-activity', label: '和夥伴另約時間', description: '今天先休息，活動延期讓人有些可惜。', requirements: {}, effects: { energy: 3, stress: -2, happiness: -1 } }
+  ] },
+  { id: 'campus-cat-detour', category: 'campus_life', title: '路邊的小動物吸引了注意', description: '途中有人停下腳步看著一隻校園常見的小動物，你也稍微放慢了速度。', probability: 0.18, oncePerGame: true, trigger: { actions: ['attend-class', 'exercise', 'hang-out'] }, choices: [
+    { id: 'take-a-breath', label: '停一下看看再繼續', description: '短暫轉換心情，步調也跟著慢下來。', requirements: {}, effects: { happiness: 4, stress: -2, academic: -1 } },
+    { id: 'keep-distance', label: '保持距離繼續行程', description: '不打擾動物，照原本安排前進。', requirements: {}, effects: { academic: 1, stress: -1 } },
+    { id: 'share-the-moment', label: '和身旁同學聊幾句', description: '從小插曲開啟話題，認識彼此多一點。', requirements: {}, effects: { social: 3, happiness: 2 } }
+  ] },
+  { id: 'study-group-chat', category: 'academics', title: '讀書群組突然熱鬧起來', description: '同學在群組分享考試重點與疑問，你得決定要不要加入討論。', probability: 0.2, oncePerGame: true, trigger: { actions: ['study'], periods: ['Afternoon', 'Evening', 'Night'] }, choices: [
+    { id: 'join-discussion', label: '加入討論整理重點', description: '交換觀念後更有方向，但注意力消耗不少。', requirements: { minEnergy: 12 }, effects: { energy: -6, academic: 4, social: 2, stress: 2 } },
+    { id: 'read-only', label: '先閱讀同學整理的內容', description: '吸收部分資訊，保留自己的讀書節奏。', requirements: {}, effects: { academic: 2, stress: -1 } },
+    { id: 'mute-for-now', label: '暫時關閉群組通知', description: '把注意力留給手邊進度，避免被訊息打斷。', requirements: {}, effects: { academic: 2, happiness: -1, stress: 1 } }
+  ] },
+  { id: 'energy-crash', kind: 'special', category: 'wellbeing', title: '身心都在提醒你該休息了', description: '近期疲勞和壓力同時累積，繼續硬撐可能讓接下來更難安排。', probability: 1, oncePerGame: true, trigger: { maxEnergy: 15, minStress: 70 }, choices: [
+    { id: 'take-real-break', label: '先休息並補充水分', description: '暫停一下，讓體力和壓力回到比較穩定的狀態。', requirements: {}, effects: { energy: 20, stress: -10, happiness: 3 } },
+    { id: 'ask-friend-for-help', label: '找朋友一起整理待辦', description: '把事情拆小，也得到一些陪伴與支持。', requirements: {}, effects: { energy: 8, stress: -8, social: 3 } },
+    { id: 'drop-one-task', label: '先放下一件非急迫的事', description: '進度稍微延後，換取喘息空間。', requirements: {}, effects: { energy: 12, stress: -12, academic: -2 } }
+  ] },
+  { id: 'empty-wallet', kind: 'special', category: 'life', title: '可用生活費快見底了', description: '盤點近期支出後，你發現手邊的生活費已不足以應付接下來幾天。', probability: 1, oncePerGame: true, trigger: { maxMoney: 300 }, choices: [
+    { id: 'make-emergency-budget', label: '先安排必要支出', description: '減少非必要花費，讓剩下的錢用得更久。', requirements: {}, effects: { stress: -5, happiness: -2 } },
+    { id: 'ask-for-support', label: '向信任的人求助', description: '先取得一筆周轉金，並增加一點人際連結。', requirements: {}, effects: { money: 800, social: 2, stress: 2 } },
+    { id: 'look-for-extra-shift', label: '詢問短期打工機會', description: '增加一些收入，也會消耗體力。', requirements: { minEnergy: 20 }, effects: { money: 500, energy: -12, stress: 4 } }
   ] }
 ];

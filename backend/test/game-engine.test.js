@@ -44,11 +44,19 @@ test('time progression advances periods, weekdays, weeks, semesters and academic
   assert.deepEqual([current.state.semester,current.state.week,current.academicYear],['第一學期',1,2]);
 });
 
-test('event triggering is deterministic with injected random and honors once-per-game cooldown', () => {
+test('event triggering is deterministic with injected random and honors once-per-game cooldown', async () => {
   const context = { action: ACTIONS.find((item) => item.id === 'attend-class'), beforeState: initializeState(), state: initializeState() };
   const event = selectTriggeredEvent(context, { random: () => 0 });
   assert.equal(event.id, 'rainy-morning');
-  assert.equal(selectTriggeredEvent(context, { random: () => 0, previouslyTriggered: new Set(['rainy-morning','campus-bus-queue','missed-course']) }), null);
+  const { EVENT_DEFINITIONS } = await import('../src/config/eventDefinitions.js');
+  const allMainEventsUsed = new Set(EVENT_DEFINITIONS.filter((item) => item.kind !== 'special').map((item) => item.id));
+  assert.equal(selectTriggeredEvent(context, { random: () => 0, previouslyTriggered: allMainEventsUsed }), null);
+});
+
+test('special events take priority over the main event pool when exceptional conditions match', () => {
+  const state = { ...initializeState(), energy: 10, stress: 75 };
+  const context = { action: ACTIONS.find((item) => item.id === 'attend-class'), beforeState: initializeState(), state };
+  assert.equal(selectTriggeredEvent(context, { random: () => 0 }).id, 'energy-crash');
 });
 
 test('choice requirements reject unaffordable options', () => {
@@ -57,8 +65,11 @@ test('choice requirements reject unaffordable options', () => {
   assert.doesNotThrow(() => assertChoiceAvailable(state, { requirements: {} }));
 });
 
-test('game rules define at least fifteen campus events with multiple choices', async () => {
+test('game rules define exactly twenty main events and keep special events separate', async () => {
   const { EVENT_DEFINITIONS } = await import('../src/config/eventDefinitions.js');
-  assert.ok(EVENT_DEFINITIONS.length >= 15);
+  const mainEvents = EVENT_DEFINITIONS.filter((event) => event.kind !== 'special');
+  const specialEvents = EVENT_DEFINITIONS.filter((event) => event.kind === 'special');
+  assert.equal(mainEvents.length, 20);
+  assert.ok(specialEvents.length >= 1);
   assert.ok(EVENT_DEFINITIONS.every((event) => event.choices.length >= 2 && event.choices.length <= 4));
 });
