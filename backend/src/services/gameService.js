@@ -1,187 +1,227 @@
 import { ACTIONS } from '../config/actions.js';
+import { EVENT_DEFINITIONS } from '../config/eventDefinitions.js';
+import { ADVANCED_EVENTS } from '../config/advancedEvents.js';
+import { GAME_RULES } from '../config/gameRules.js';
 import { gameRepository } from '../repositories/gameRepository.js';
 import { aiService } from './aiService.js';
-import { applyEffects, availableActions, calculateChanges, assertChoiceAvailable, GameRuleError, initializeState, progressTime, selectTriggeredEvent, serializeEvent, validateAction } from '../game/gameEngine.js';
+import { ragService } from './ragService.js';
+import { applyEffects, calculateChanges, assertChoiceAvailable, GameRuleError, initializeState, serializeEvent } from '../game/gameEngine.js';
+import { evaluateGraduation, normalizeLegacyEvent, SEMESTER_NAMES, semesterName } from '../game/progression.js';
 
-function stateTime(state) {
-  return { semester: state.semester, week: state.week, day: state.day, period: state.period };
-}
+const STAT_KEYS = GAME_RULES.coreStats;
+const numeric = (value) => Number.isFinite(Number(value)) ? Number(value) : 0;
+const plainStats = (state) => Object.fromEntries(STAT_KEYS.map((key) => [key, numeric(state[key])]));
+const parsed = (value) => typeof value === 'string' ? JSON.parse(value) : value;
+const pickWeighted = (items, random) => {
+  const total = items.reduce((sum, item) => sum + Math.max(0, Number(item.weight || item.probability || 1)), 0);
+  if (!total) return items[0] || null;
+  let roll = random() * total;
+  for (const item of items) {
+    roll -= Math.max(0, Number(item.weight || item.probability || 1));
+    if (roll < 0) return item;
+  }
+  return items.at(-1) || null;
+};
+const matchesConditions = (state, conditions = {}) => Object.entries(conditions).every(([key, value]) => numeric(state[key]) >= Number(value));
+const matchesHistory = (definition, events) => {
+  const history = definition.history || {};
+  const resolved = events.filter((event) => event.status === 'resolved');
+  if (history.choiceIds?.length && !resolved.some((event) => history.choiceIds.includes(event.choiceId))) return false;
+  if (history.eventKeys?.length && !history.eventKeys.every((key) => resolved.some((event) => event.eventKey === key))) return false;
+  if (history.eventTags?.length && !resolved.some((event) => history.eventTags.some((tag) => (event.tags || []).includes(tag)))) return false;
+  return true;
+};
 
 function serializeGame(game) {
   if (!game) return null;
-  const events = game.events.map((event) => serializeEvent(event, game.state));
+  const events = game.events.filter((event) => event.status === 'pending' || event.status === 'resolved').map((event) => serializeEvent(event, game.state));
   return {
-    gameId: game.gameId,
-    version: game.version,
-    player: game.player,
-    state: game.state,
+    gameId: game.gameId, version: game.version, player: game.player, state: game.state,
     currentEvent: game.currentEvent ? serializeEvent(game.currentEvent, game.state) : null,
     pendingEvent: game.pendingEvent ? serializeEvent(game.pendingEvent, game.state) : null,
-    events,
-    actionHistory: game.actionHistory,
-    availableActions: availableActions(game.state, Boolean(game.pendingEvent)),
-    createdAt: game.createdAt
+    events, actionHistory: game.actionHistory,
+    availableActions: [], createdAt: game.createdAt
   };
 }
 
-export function createGameService({ repository = gameRepository, random = Math.random } = {}) {
+export function createGameService({ repository = gameRepository, random = Math.random, ai = aiService, rag = ragService } = {}) {
+  async function advanceAfterResolved(client, game, resolvedEvent, state, resolvedChoice) {
+    const nextState = { ...state };
+    const eventType = resolvedEvent.event_type || resolvedEvent.type;
+    if (eventType === 'MAIN') nextState.mainEventsCompleted += 1;
+    if (eventType === 'ADVANCED') nextState.advancedEventsCompleted += 1;
+    if (eventType === 'RANDOM') nextState.randomEventsCompleted += 1;
+    const completed = nextState.mainEventsCompleted;
+    const semesterNo = Number(resolvedEvent.semester_number) || Math.max(1, SEMESTER_NAMES.indexOf(game.state.semester) + 1);
+    nextState.semester = semesterName(semesterNo);
+    const academicYear = Math.floor((semesterNo - 1) / 2) + 1;
+
+    // Extra events are rolled only after a MAIN event. Resolving an extra event
+    // resumes the already persisted MAIN queue without recursively rolling.
+    if (eventType === 'MAIN') {
+      const gameEvents = await client.query('SELECT event_key,event_type,status FROM game_events WHERE game_id=$1', [game.gameId]);
+      const used = new Set(gameEvents.rows.filter((row) => row.status !== 'locked' && row.status !== 'scheduled').map((row) => row.event_key));
+      const semesterIndex = Number(resolvedEvent.semester_number || semesterNo);
+      const history = [...game.events.filter((item) => item.id !== resolvedEvent.id), {
+        id: resolvedEvent.id, eventKey: resolvedEvent.event_key, type: eventType, status: 'resolved',
+        choiceId: resolvedChoice.id, tags: resolvedChoice.tags || []
+      }];
+      const advanced = ADVANCED_EVENTS.find((definition) => !used.has(definition.id)
+        && (definition.eligibleSemesters || []).includes(semesterIndex)
+        && matchesConditions(nextState, definition.conditions)
+        && matchesHistory(definition, history));
+      if (advanced) {
+        await repository.activateAdvancedEvent(client, game.gameId, advanced.id);
+        return { state: nextState, academicYear, extraEvent: advanced.id };
+      }
+      const randomPool = EVENT_DEFINITIONS.filter((definition) => (definition.kind === 'random' || definition.type === 'RANDOM')
+        && !used.has(definition.id) && (!definition.eligibleSemesters || definition.eligibleSemesters.includes(semesterIndex)));
+      if (randomPool.length && random() < GAME_RULES.randomEventProbability) {
+        const definition = pickWeighted(randomPool, random);
+        await repository.insertEvent(client, game.gameId, { ...normalizeLegacyEvent(definition), type: 'RANDOM' }, null);
+        return { state: nextState, academicYear, extraEvent: definition.id };
+      }
+    }
+
+    if (completed >= nextState.mainEventsTotal && eventType === 'MAIN') {
+      nextState.gameStatus = 'graduated';
+      nextState.graduationResult = evaluateGraduation(nextState, game.events);
+      return { state: nextState, academicYear, graduated: true };
+    }
+    if (completed >= nextState.mainEventsTotal && ['ADVANCED','RANDOM'].includes(eventType)) {
+      nextState.gameStatus = 'graduated';
+      nextState.graduationResult = evaluateGraduation(nextState, [...game.events, { ...resolvedEvent, type: eventType, status: 'resolved' }]);
+      return { state: nextState, academicYear, graduated: true };
+    }
+    const nextMain = await repository.activateNextMainEvent(client, game.gameId);
+    if (nextMain) {
+      const nextSemester = Math.floor((nextMain.semester_number - 1) / 2) + 1;
+      nextState.semester = semesterName(nextMain.semester_number);
+      return { state: nextState, academicYear: nextSemester, graduated: false };
+    }
+    return { state: nextState, academicYear, graduated: false };
+  }
+
+  async function resolveChoice({ gameId, eventId, choiceId, customDecision, requestId = null }) {
+    if (requestId && (typeof requestId !== 'string' || requestId.length > 128)) throw new GameRuleError('VALIDATION_ERROR', 'Idempotency-Key must be at most 128 characters.');
+    if (requestId && repository.getEventResultByRequestId) {
+      const replay = await repository.getEventResultByRequestId(gameId, requestId);
+      if (replay) return replay;
+    }
+    let aiResult = null;
+    let snapshot = null;
+    if (customDecision) {
+      snapshot = await repository.get(gameId);
+      if (!snapshot) return null;
+      const snapEvent = snapshot.events.find((item) => item.id === eventId);
+      if (!snapEvent) throw new GameRuleError('EVENT_NOT_FOUND', 'Event not found.', 404);
+      if (snapEvent.status !== 'pending') throw new GameRuleError('EVENT_ALREADY_RESOLVED', 'This event has already been resolved.', 409);
+      const query = `${snapEvent.title} ${snapEvent.description} ${customDecision}`;
+      let retrievedContext = [];
+      try { retrievedContext = await rag.retrieve(query, 5); }
+      catch (error) { console.warn('Custom-decision RAG retrieval failed:', error.code || error.message); }
+      aiResult = await ai.evaluateCustomDecision({
+        playerState: snapshot.state,
+        history: snapshot.events.filter((event) => event.status === 'resolved').slice(0, 10).map((event) => ({ type: event.type, eventKey: event.eventKey, choiceId: event.choiceId, outcome: event.outcome })),
+        event: { title: snapEvent.title, description: snapEvent.description, category: snapEvent.category, type: snapEvent.type, choices: snapEvent.choices.map(({ id, label, description }) => ({ id, label, description })) },
+        customDecision, retrievedContext
+      });
+    }
+
+    return repository.withTransaction(async (client) => {
+      if (!await repository.lockGame(client, gameId)) return null;
+      if (requestId) {
+        const replay = await repository.findEventResultByRequestId(client, gameId, requestId);
+        if (replay) return replay;
+      }
+      const event = await repository.getEventForUpdate(client, gameId, eventId);
+      if (!event) throw new GameRuleError('EVENT_NOT_FOUND', 'Event not found.', 404);
+      if (event.status !== 'pending') throw new GameRuleError('EVENT_ALREADY_RESOLVED', 'This event has already been resolved.', 409);
+      const game = await repository.load(client, gameId);
+      if (snapshot && snapshot.version !== game.version) throw new GameRuleError('GAME_STATE_CHANGED', 'Game state changed while AI was evaluating; reload and try again.', 409);
+      if (game.state.gameStatus !== 'in_progress') throw new GameRuleError('GAME_ALREADY_GRADUATED', 'This game has already graduated.', 409);
+
+      const choices = parsed(event.choices) || [];
+      let choice;
+      let effects;
+      let outcome;
+      let storedChoices;
+      if (customDecision) {
+        const ranges = Object.fromEntries(STAT_KEYS.map((key) => [key, [-10, 10]]));
+        effects = Object.fromEntries(STAT_KEYS.map((key) => {
+          const value = Number(aiResult.effects?.[key]);
+          if (!Number.isInteger(value)) throw new GameRuleError('AI_INVALID_RESPONSE', `AI returned an invalid ${key} effect.`, 502);
+          return [key, Math.max(ranges[key][0], Math.min(ranges[key][1], value))];
+        }));
+        if (typeof aiResult.outcome !== 'string' || !aiResult.outcome.trim()) throw new GameRuleError('AI_INVALID_RESPONSE', 'AI returned no outcome.', 502);
+        outcome = aiResult.outcome.trim();
+        effects.money = Math.max(-numeric(snapshot.state.money), effects.money);
+        choice = { id: 'custom-decision', label: customDecision, description: outcome, outcome, requirements: {}, effects, tags: aiResult.tags || [] };
+        storedChoices = [...choices, choice];
+      } else {
+        choice = choices.find((item) => item.id === choiceId);
+        if (!choice) throw new GameRuleError('INVALID_CHOICE', 'Unknown choiceId.');
+        assertChoiceAvailable(game.state, choice);
+        effects = choice.effects || {};
+        outcome = choice.outcome || choice.description || choice.label;
+      }
+
+      const before = plainStats(game.state);
+      const after = applyEffects(game.state, effects);
+      const changes = calculateChanges(game.state, after);
+      const resolvedWithMeta = {
+        ...event,
+        event_type: event.event_type,
+        type: event.event_type,
+        semester_number: event.semester_number
+      };
+      const progress = await advanceAfterResolved(client, game, resolvedWithMeta, after, choice);
+      await repository.saveState(client, gameId, progress.state, progress.academicYear);
+      await repository.resolveEvent(client, eventId, choice.id, changes, {
+        choices: storedChoices, outcome, statsBefore: before, statsAfter: plainStats(progress.state),
+        successful: choice.successful ?? (event.event_type === 'ADVANCED' ? !/婉拒|專注完成原主修/.test(choice.label) : null), requestId
+      });
+      const updatedGame = serializeGame(await repository.load(client, gameId));
+      const resolvedEvent = updatedGame.events.find((item) => item.id === eventId);
+      const result = {
+        game: updatedGame,
+        choice: { id: choice.id, label: choice.label, description: outcome },
+        changes, event: resolvedEvent, eventResolved: true,
+        ...(customDecision ? { customDecision: true } : {}),
+        ...(progress.graduated ? { graduation: progress.state.graduationResult } : {})
+      };
+      if (requestId) await repository.saveEventResult(client, eventId, result);
+      return result;
+    });
+  }
+
   return {
     async create(input) {
-      if (!input || typeof input.playerName !== 'string' || !input.playerName.trim()) {
-        throw new GameRuleError('VALIDATION_ERROR', 'playerName is required');
-      }
+      if (!input || typeof input.playerName !== 'string' || !input.playerName.trim()) throw new GameRuleError('VALIDATION_ERROR', 'playerName is required');
       const department = input.department ?? input.major ?? '未選擇';
       if (typeof department !== 'string') throw new GameRuleError('VALIDATION_ERROR', 'department must be a string');
       const academicYear = input.academicYear ?? 1;
       if (!Number.isInteger(academicYear) || academicYear < 1) throw new GameRuleError('VALIDATION_ERROR', 'academicYear must be a positive integer');
-      const game = await repository.create({ playerName: input.playerName.trim(), department: department.trim() || '未選擇', academicYear });
-      return serializeGame(game);
+      return serializeGame(await repository.create({ playerName: input.playerName.trim(), department: department.trim() || '未選擇', academicYear, random }));
     },
-
     async list() { return repository.list(); },
-
-    async get(gameId) { return serializeGame(await repository.get(gameId)); },
-
+    async get(gameId) { return serializeGame(await (repository.ensureMainPlan ? repository.ensureMainPlan(gameId, random) : repository.get(gameId))); },
     async delete(gameId) { return repository.delete(gameId); },
-
-    async actions(gameId) {
-      const game = await repository.get(gameId);
-      return game ? availableActions(game.state, Boolean(game.pendingEvent)) : null;
+    async actions(gameId) { const game = await repository.get(gameId); return game ? [] : null; },
+    async act(gameId) {
+      const game = await (repository.ensureMainPlan ? repository.ensureMainPlan(gameId, random) : repository.get(gameId));
+      if (!game) return null;
+      throw new GameRuleError('ACTION_SYSTEM_RETIRED', 'Main progression is event-driven. Resolve the current event instead of submitting an action.', 409);
     },
-
-    async act(gameId, actionId, requestId = null) {
-      if (requestId !== null && (typeof requestId !== 'string' || requestId.length > 128)) {
-        throw new GameRuleError('VALIDATION_ERROR', 'Idempotency-Key must be a string of at most 128 characters.');
-      }
-      return repository.withTransaction(async (client) => {
-        if (!await repository.lockGame(client, gameId)) return null;
-        if (requestId) {
-          const replay = await repository.findActionByRequestId(client, gameId, requestId);
-          if (replay) return replay;
-        }
-
-        const game = await repository.load(client, gameId);
-        const action = validateAction(game.state, actionId, Boolean(game.pendingEvent));
-        const stateBefore = game.state;
-        const afterEffects = applyEffects(stateBefore, { ...action.effects, location: action.location });
-        const progressed = progressTime(afterEffects, game.player.academicYear, action.timeCost);
-        await repository.saveState(client, gameId, progressed.state, progressed.academicYear);
-
-        const previouslyTriggered = new Set(game.events.map((event) => event.eventKey).filter(Boolean));
-        const definition = selectTriggeredEvent({ action, beforeState: stateBefore, state: progressed.state }, { random, previouslyTriggered });
-        const triggeredEventId = definition ? await repository.insertEvent(client, gameId, definition, action.id) : null;
-        const historyId = await repository.insertAction(client, {
-          gameId,
-          actionId: action.id,
-          actionName: action.name,
-          periodBefore: stateBefore.period,
-          periodAfter: progressed.state.period,
-          stateBefore,
-          stateAfter: progressed.state,
-          effects: calculateChanges(stateBefore, progressed.state),
-          requestId
-        });
-
-        const updatedGame = serializeGame(await repository.load(client, gameId));
-        const triggeredEvent = triggeredEventId ? updatedGame.events.find((event) => event.id === triggeredEventId) : null;
-        const changes = calculateChanges(stateBefore, progressed.state);
-        const timeBefore = stateTime(stateBefore);
-        const timeAfter = stateTime(progressed.state);
-        if (JSON.stringify(timeBefore) !== JSON.stringify(timeAfter)) changes.time = { from: timeBefore, to: timeAfter };
-        const result = {
-          game: updatedGame,
-          action: { id: action.id, name: action.name, label: action.label, description: action.description },
-          changes,
-          triggeredEvent
-        };
-        await repository.saveActionResult(client, historyId, result);
-        return result;
-      });
-    },
-
+    async choose(gameId, eventId, choiceId, requestId) { return resolveChoice({ gameId, eventId, choiceId, requestId }); },
+    async chooseCustom(gameId, eventId, customDecision, requestId) { return resolveChoice({ gameId, eventId, customDecision, requestId }); },
     async events(gameId) {
-      const game = await repository.get(gameId);
-      return game ? game.events.map((event) => serializeEvent(event, game.state)) : null;
+      const game = await (repository.ensureMainPlan ? repository.ensureMainPlan(gameId, random) : repository.get(gameId));
+      return game ? game.events.filter((event) => event.status !== 'locked' && event.status !== 'scheduled').map((event) => serializeEvent(event, game.state)) : null;
     },
-
     async currentEvent(gameId) {
-      const game = await repository.get(gameId);
-      return game ? (game.currentEvent ? serializeEvent(game.currentEvent, game.state) : null) : undefined;
-    },
-
-    async choose(gameId, eventId, choiceId) {
-      return repository.withTransaction(async (client) => {
-        if (!await repository.lockGame(client, gameId)) return null;
-        const event = await repository.getEventForUpdate(client, gameId, eventId);
-        if (!event) throw new GameRuleError('EVENT_NOT_FOUND', 'Event not found.', 404);
-        if (event.status !== 'pending') throw new GameRuleError('EVENT_ALREADY_RESOLVED', 'This event has already been resolved.', 409);
-
-        const choices = typeof event.choices === 'string' ? JSON.parse(event.choices) : event.choices;
-        const choice = choices.find((item) => item.id === choiceId);
-        if (!choice) throw new GameRuleError('INVALID_CHOICE', 'Unknown choiceId.');
-        const game = await repository.load(client, gameId);
-        assertChoiceAvailable(game.state, choice);
-        const stateBefore = game.state;
-        const nextState = applyEffects(stateBefore, choice.effects);
-        await repository.saveState(client, gameId, nextState, game.player.academicYear);
-        await repository.resolveEvent(client, eventId, choiceId, calculateChanges(stateBefore, nextState));
-
-        const updatedGame = serializeGame(await repository.load(client, gameId));
-        const resolvedEvent = updatedGame.events.find((item) => item.id === eventId);
-        return {
-          game: updatedGame,
-          choice: { id: choice.id, label: choice.label },
-          changes: calculateChanges(stateBefore, nextState),
-          event: resolvedEvent,
-          eventResolved: true
-        };
-      });
-    },
-
-    async chooseCustom(gameId, eventId, customDecision) {
-      const snapshot = await repository.get(gameId);
-      if (!snapshot) return null;
-      const snapshotEvent = snapshot.events.find((item) => item.id === eventId);
-      if (!snapshotEvent) throw new GameRuleError('EVENT_NOT_FOUND', 'Event not found.', 404);
-      if (snapshotEvent.status !== 'pending') throw new GameRuleError('EVENT_ALREADY_RESOLVED', 'This event has already been resolved.', 409);
-
-      const outcome = await aiService.evaluateCustomDecision({
-        playerState: snapshot.state,
-        event: {
-          title: snapshotEvent.title,
-          description: snapshotEvent.description,
-          category: snapshotEvent.category,
-          choices: snapshotEvent.choices.map(({ id, label, description }) => ({ id, label, description }))
-        },
-        customDecision
-      });
-
-      return repository.withTransaction(async (client) => {
-        if (!await repository.lockGame(client, gameId)) return null;
-        const event = await repository.getEventForUpdate(client, gameId, eventId);
-        if (!event) throw new GameRuleError('EVENT_NOT_FOUND', 'Event not found.', 404);
-        if (event.status !== 'pending') throw new GameRuleError('EVENT_ALREADY_RESOLVED', 'This event has already been resolved.', 409);
-
-        const game = await repository.load(client, gameId);
-        const choiceCaps = { money: [-Math.min(500, game.state.money), 500], energy: [-10, 10], stress: [-10, 10], happiness: [-10, 10], academic: [-10, 10], social: [-10, 10] };
-        const effects = Object.fromEntries(Object.entries(choiceCaps).map(([key, [min, max]]) => [key, Math.max(min, Math.min(max, outcome.effects[key]))]));
-        const choice = { id: 'custom-decision', label: customDecision, description: outcome.narrative, requirements: {}, effects };
-        const storedChoices = typeof event.choices === 'string' ? JSON.parse(event.choices) : event.choices;
-        const nextState = applyEffects(game.state, effects);
-        await repository.saveState(client, gameId, nextState, game.player.academicYear);
-        await repository.resolveEvent(client, eventId, choice.id, calculateChanges(game.state, nextState), [...storedChoices, choice]);
-
-        const updatedGame = serializeGame(await repository.load(client, gameId));
-        const resolvedEvent = updatedGame.events.find((item) => item.id === eventId);
-        return {
-          game: updatedGame,
-          choice: { id: choice.id, label: choice.label, description: choice.description },
-          changes: calculateChanges(game.state, nextState),
-          event: resolvedEvent,
-          eventResolved: true,
-          customDecision: true
-        };
-      });
+      const game = await (repository.ensureMainPlan ? repository.ensureMainPlan(gameId, random) : repository.get(gameId));
+      return game ? (game.pendingEvent ? serializeEvent(game.pendingEvent, game.state) : null) : undefined;
     }
   };
 }

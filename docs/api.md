@@ -1,6 +1,6 @@
 # 後端 REST API
 
-本文件依據 `backend/src/controllers`、`services`、`game` 與 `repositories` 的實際實作編寫。機器可讀規格請見 [OpenAPI 3.1](./openapi.yaml)。
+本文件依據 `backend/src/controllers`、`services`、`game` 與 `repositories` 的實際實作編寫。機器可讀規格請見 [OpenAPI 3.1](./openapi.yaml)。主線採事件驅動回合制：建立角色後處理事件，不必執行一般 Action。
 
 ## 連線方式與回應格式
 
@@ -38,21 +38,43 @@
     "academicYear": 1
   },
   "state": {
-    "money": 10000,
+    "money": 100,
     "energy": 100,
-    "stress": 20,
+    "stress": 25,
     "happiness": 70,
     "academic": 50,
+    "skills": 35,
     "social": 30,
+    "experience": 0,
     "credits": 0,
-    "semester": "第一學期",
+    "mainEventsCompleted": 0,
+    "mainEventsTotal": 20,
+    "advancedEventsCompleted": 0,
+    "randomEventsCompleted": 0,
+    "gameStatus": "in_progress",
+    "graduationResult": null,
+    "semester": "大一上",
     "week": 1,
     "day": 1,
     "period": "Morning",
     "location": "指南宮校門"
   },
-  "currentEvent": null,
-  "pendingEvent": null,
+  "currentEvent": {
+    "id": "940193fd-45fd-413f-9f06-c021c580d638",
+    "eventKey": "rainy-morning",
+    "type": "MAIN",
+    "title": "依排程抽選的主線事件",
+    "description": "事件敘述依每局保存的排程而定。",
+    "category": "transport",
+    "status": "pending",
+    "choices": [],
+    "choiceId": null,
+    "effects": {},
+    "createdAt": "2026-12-11T00:00:00.000Z",
+    "semesterNumber": 1,
+    "eventIndex": 1
+  },
+  "pendingEvent": { "id": "940193fd-45fd-413f-9f06-c021c580d638", "eventKey": "rainy-morning", "type": "MAIN", "title": "依排程抽選的主線事件", "description": "事件敘述依每局保存的排程而定。", "category": "transport", "status": "pending", "choices": [], "choiceId": null, "effects": {}, "createdAt": "2026-12-11T00:00:00.000Z", "semesterNumber": 1, "eventIndex": 1 },
   "events": [],
   "actionHistory": [],
   "availableActions": [],
@@ -60,13 +82,11 @@
 }
 ```
 
-`day` 為 1–7，分別代表星期一至星期日。`period` 可為 `Morning`、`Afternoon`、`Evening` 或 `Night`。`semester` 可為 `第一學期` 或 `第二學期`。第二學期第 18 週結束後，`academicYear` 會增加 1。`energy`、`stress`、`happiness`、`academic`、`social` 的範圍為 0–100。`money` 和 `credits` 沒有上限，但金錢支出不會讓餘額低於 0。
+六項核心屬性為 `academic`、`skills`、`social`、`stress`、`money`、`experience`，範圍為 0–200；`money` 是抽象資源點數。`energy`、`happiness`、`credits` 及日曆欄位保留作舊版或敘事輔助資料，不參與畢業評級或主線進度。
 
-每個 `Event` 含有 `id`、`eventKey`、`title`、`description`、`category`、`status`（`pending` 或 `resolved`）、`choices`、`choiceId`、`effects` 與 `createdAt`。事件選項會公開 `id`、`label`、`description` 和 `available`；實際效果與資源門檻不會公開。
+每個 `Event` 含有 `type`（`MAIN`、`ADVANCED`、`RANDOM`）、`status`、`semesterNumber`、`eventIndex`、選項、選擇結果、`outcome`、`statsBefore`、`statsAfter`、`unlockedAt` 與 `triggeredAt`。進階事件 `locked` 代表尚未解鎖；事件歷史不會列出 locked 或 scheduled 事件。
 
-事件目錄有 20 個主要事件題目，另設額外隨機事件池與特殊條件事件池，不計入這 20 題。引擎會優先檢查特殊事件；若無事件觸發，再依序檢查主要事件與額外隨機事件。每次行動最多開啟一個事件。待處理事件解決後，後續行動仍可能觸發其他事件。同一事件池有多個符合條件時，會依設定的觸發機率加權挑選。
-
-每個可用 `Action` 含有 `id`、`name`、`label`、`description`、`periods`、`availablePeriods`、`requirements` 和 `timeCost`。後端會依目前時段與資源篩選行動，並負責套用花費與效果。
+每局固定 20 個 `MAIN` 事件，依八學期 3、2、3、2、3、2、3、2 的配額於建檔時抽選並持久化。`ADVANCED` 與 `RANDOM` 事件另計，每次主線結算最多排入一個額外事件，額外事件不遞迴觸發。完成第 20 個主線事件且沒有額外事件待處理後自動畢業。`gameStatus` 為 `in_progress` 或 `graduated`。
 
 ## 端點一覽
 
@@ -76,9 +96,10 @@
 | POST | `/games` | 201 | 建立並保存遊戲 |
 | GET | `/games` | 200 | 列出已保存的遊戲 |
 | GET | `/games/{gameId}` | 200 | 讀取完整遊戲狀態與紀錄 |
+| GET | `/games/{gameId}/graduation` | 200 / 409 | 讀取畢業結算；尚未畢業回傳 `GRADUATION_PENDING` |
 | DELETE | `/games/{gameId}` | 200 | 刪除遊戲及其關聯資料 |
-| GET | `/games/{gameId}/actions` | 200 | 取得目前可執行的行動 |
-| POST | `/games/{gameId}/actions` | 200 | 在資料庫交易中執行一個行動 |
+| GET | `/games/{gameId}/actions` | 200 | 舊版相容端點，回傳空陣列 |
+| POST | `/games/{gameId}/actions` | 409 | 舊版相容端點，回傳 `ACTION_SYSTEM_RETIRED` |
 | POST | `/games/{gameId}/narrative` | 200 | 為目前存檔生成 AI 校園故事 |
 | GET | `/games/{gameId}/events` | 200 | 依建立時間由新到舊取得事件紀錄 |
 | GET | `/games/{gameId}/events/current` | 200 | 取得目前事件；沒有事件時回傳 `null` |
@@ -113,7 +134,7 @@
 | `department` | string | 否 | 預設為 `未選擇`；也接受相容舊版用的 `major` |
 | `academicYear` | integer | 否 | 必須大於等於 1，預設為 1 |
 
-成功時回傳 `201` 與完整遊戲物件。初始數值定義在 `backend/src/config/gameRules.js`。建立存檔時不會建立歡迎事件，`currentEvent` 與 `pendingEvent` 起始值皆為 `null`。欄位驗證失敗時回傳 `400 VALIDATION_ERROR`。
+成功時回傳 `201` 與完整遊戲物件，並附上第一個已抽選的主線事件。初始數值定義在 `backend/src/config/gameRules.js`。欄位驗證失敗時回傳 `400 VALIDATION_ERROR`。
 
 ### `GET /games`
 
@@ -121,7 +142,11 @@
 
 ### `GET /games/{gameId}`
 
-回傳完整遊戲狀態、可用行動、目前／待處理事件、行動紀錄與事件紀錄。有待處理事件時，該事件也是 `currentEvent`；若沒有待處理事件，`currentEvent` 為最近觸發的事件，從未觸發時則為 `null`。
+回傳完整遊戲狀態、目前／待處理事件、事件紀錄與畢業結果。舊存檔首次讀取時，後端會在交易與遊戲列鎖內建立並保存 20 題排程，不會在重新整理時重新抽選。`currentEvent` 與 `pendingEvent` 指向目前待處理事件；畢業後兩者為 `null`。
+
+### `GET /games/{gameId}/graduation`
+
+畢業後回傳評級、分數、六項最終數值、稱號及已完成進階事件。尚未完成 20 個主線事件或仍有額外事件待處理時回傳 `409 GRADUATION_PENDING`。結算結果保存在遊戲狀態，不會在重新啟動後端時重算。
 
 ### `DELETE /games/{gameId}`
 
@@ -129,50 +154,13 @@
 
 成功回應：`{ "success": true, "data": { "deleted": true } }`。
 
-### `GET /games/{gameId}/actions`
+### 舊版行動端點相容方式
 
-只回傳此存檔目前可執行的行動。若時段不符或資源不足，行動不會出現在清單內。尚有待處理事件時，所有一般行動都會被阻擋，因此回傳空陣列。
-
-目前的行動 ID：
-
-| ID | 行動 |
-|---|---|
-| `attend-class` | 前往上課 |
-| `study` | 找地方讀書 |
-| `eat` | 吃點東西 |
-| `join-club-activity` | 參加社團活動 |
-| `work-part-time` | 打工 |
-| `exercise` | 運動一下 |
-| `sleep` | 回宿舍休息 |
-| `hang-out` | 和朋友聚一聚 |
+`GET /games/{gameId}/actions` 保留路徑並固定回傳空陣列。`POST /games/{gameId}/actions` 回傳 `409 ACTION_SYSTEM_RETIRED`，不會改數值或進度。前端請移除 Action 選單，改用 `pendingEvent.choices` 或自訂決策推進遊戲。
 
 ### `POST /games/{gameId}/actions`
 
-在同一個交易中套用行動的屬性與地點效果、推進時間、可能建立規則事件，並新增行動紀錄。同一遊戲的並行請求會由遊戲資料列鎖依序處理。
-
-請求：
-
-```json
-{ "actionId": "study" }
-```
-
-可選標頭：
-
-```http
-Idempotency-Key: 31c54a16-4f73-415e-ae0f-22942774a341
-```
-
-同一遊戲重複使用相同金鑰時，伺服器會回傳原本的行動結果，不會重複套用效果。金鑰只在同一遊戲範圍內生效；每次新行動都應產生新金鑰。
-
-成功的 `data` 會包含更新後的 `game`、執行的 `action`、實際 `changes` 及 `triggeredEvent`。數值變化會反映屬性上下限套用後的實際差異；`triggeredEvent` 為待處理事件或 `null`。
-
-錯誤：
-
-- `400 INVALID_ACTION`：未知的行動 ID。
-- `400 ACTION_UNAVAILABLE`：目前時段無法執行此行動。
-- `400 INSUFFICIENT_ENERGY` / `INSUFFICIENT_MONEY`：資源不足。
-- `409 EVENT_PENDING`：請先處理待處理事件。
-- `404 GAME_NOT_FOUND`：找不到該 UUID 的存檔。
+此端點已退役，請改用事件選擇端點。呼叫時會收到 `409 ACTION_SYSTEM_RETIRED`，不會改變遊戲狀態。
 
 ### `POST /games/{gameId}/narrative`
 
@@ -193,11 +181,11 @@ curl -sS -X POST "http://localhost:8080/api/games/${GAME_ID}/narrative" \
 
 ### `GET /games/{gameId}/events/current`
 
-回傳待處理事件，若沒有待處理事件則回傳最近事件。從未發生事件時，以 `200` 回傳 `data: null`。
+回傳目前待處理事件；沒有待處理事件時以 `200` 回傳 `data: null`。
 
 ### `POST /games/{gameId}/events/{eventId}/choices`
 
-以固定選項或自訂文字解決待處理事件。自訂決定會由 AI 產生結果敘述與金錢、體力、壓力、快樂、課業、社交等數值效果。後端會將金錢變化限制在最多增減 500，其他數值最多增減 10；屬性仍受 0–100 的一般範圍限制。AI 呼叫完成後，後端會鎖定遊戲並再次確認事件仍待處理，再以單一交易保存效果與玩家輸入。解決事件不會推進時間；完成後一般行動會重新開放。
+以固定選項或自訂文字解決待處理事件。AI 會參考事件、六項核心數值、歷史選擇與可取得的 RAG Context，產生 `outcome` 及六項數值變化。Backend 會驗證並將每項效果限制在 ±10，再套用 0–200 邊界；金錢不得低於 0。AI 呼叫在交易外執行，回應後後端鎖定遊戲並重新驗證版本與事件狀態，再以單一交易儲存結果。解決事件不推進日曆。固定與自訂選擇都可提供 `Idempotency-Key`，重試時回放原結果。
 
 固定選項請求：
 
@@ -241,6 +229,9 @@ curl -sS -X POST "http://localhost:8080/api/games/${GAME_ID}/narrative" \
 | 404 | `ROUTE_NOT_FOUND` | API 路徑不存在 |
 | 409 | `EVENT_PENDING` | 必須先解決待處理事件 |
 | 409 | `EVENT_ALREADY_RESOLVED` | 事件已解決，不能重複選擇 |
+| 409 | `GAME_STATE_CHANGED` | AI 評估期間存檔版本改變，請重新讀取事件再提交 |
+| 409 | `ACTION_SYSTEM_RETIRED` | Action 已退役，改用事件選擇推進主線 |
+| 409 | `GRADUATION_PENDING` | 尚未完成畢業條件 |
 | 401 | `AI_PROVIDER_ERROR` | AI 服務拒絕請求；請檢查 API 金鑰與模型設定 |
 | 502 | `AI_INVALID_RESPONSE` | AI 回傳的自訂決定結果無效 |
 | 503 | `AI_DISABLED` / `AI_NOT_CONFIGURED` | AI 未啟用或尚未設定服務金鑰 |
@@ -256,32 +247,31 @@ curl -sS -X POST http://localhost:8080/api/games \
 
 GAME_ID='貼上建立遊戲時回傳的 ID'
 
-# 讀取遊戲與目前可執行的行動
+# 讀取遊戲與目前待處理事件
 curl -sS "http://localhost:8080/api/games/${GAME_ID}"
-curl -sS "http://localhost:8080/api/games/${GAME_ID}/actions"
-
-# 執行行動；每個新行動請產生不同的 Idempotency-Key
-curl -sS -X POST "http://localhost:8080/api/games/${GAME_ID}/actions" \
-  -H 'Content-Type: application/json' \
-  -H 'Idempotency-Key: 31c54a16-4f73-415e-ae0f-22942774a341' \
-  -d '{"actionId":"attend-class"}'
+curl -sS "http://localhost:8080/api/games/${GAME_ID}/events/current"
 
 # 使用回應中的事件 ID 與其中一個選項 ID 解決事件
 curl -sS -X POST "http://localhost:8080/api/games/${GAME_ID}/events/<EVENT_ID>/choices" \
   -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: 9deed36d-2205-4013-a7eb-f38ba04298e4' \
   -d '{"choiceId":"wait-for-shuttle"}'
 
 # 或輸入自訂決定，由 AI 判斷結果並由後端保存
 curl -sS -X POST "http://localhost:8080/api/games/${GAME_ID}/events/<EVENT_ID>/choices" \
   -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: 3186ebad-6d7f-40d1-92bf-a15531d7a5d8' \
   -d '{"customDecision":"我先陪同學一起找安全可行的解決方式。"}'
+
+# 完成二十個主線事件後讀取畢業結果
+curl -sS "http://localhost:8080/api/games/${GAME_ID}/graduation"
 ```
 
 ## 資料保存與功能界線
 
-- PostgreSQL 是遊戲狀態的唯一資料來源。建立遊戲、行動效果與時間推進、事件紀錄及事件選擇會使用資料庫交易。
-- 同一遊戲的行動與選項會透過資料列鎖依序處理。用戶端重試行動時，可使用 `Idempotency-Key` 避免重複套用效果。
-- 待處理事件會阻擋一般行動；已解決事件不能再次選擇。
+- PostgreSQL 是遊戲狀態的唯一資料來源。建檔排程、事件選擇與畢業結算會使用資料庫交易。
+- 同一遊戲的選項由資料列鎖依序處理。重試選擇可使用 `Idempotency-Key` 回放結果。
+- 待處理事件是唯一主線推進方式；已解決事件不能再次選擇。
 - Redis 目前只用於健康檢查與快取支援，不負責保存遊戲狀態。
 - 遊戲數值與行動規則由後端套用；事件機率可注入隨機來源，以利重現測試情境。
-- 尚未實作：自動將所有 RAG 知識套用到遊戲流程、課表與真實選課、取得學分、完整學期規則、畢業、登入與多人遊戲。
+- 尚未實作：真實課表與選課、正式學分累積、登入與多人遊戲。RAG 僅提供 AI 決策和旁白可檢索的知識內容，不會自動轉成遊戲效果。

@@ -1,4 +1,4 @@
-export const EVENT_DEFINITIONS = [
+const EVENT_DEFINITIONS_RAW = [
   { id: 'rainy-morning', category: 'transport', title: '木柵的雨來得正是時候', description: '早八前開始下雨。上山的步道變得濕滑，校園接駁站也聚起等車的人。', probability: 0.24, oncePerGame: true, trigger: { actions: ['attend-class'], periods: ['Morning'] }, choices: [
     { id: 'wait-for-shuttle', label: '排隊等校車', description: '晚一點到教室，但不用淋著雨爬坡。', requirements: {}, effects: { energy: 2, stress: 2, academic: -1 } },
     { id: 'walk-in-rain', label: '撐傘走上去', description: '趕上課程，鞋襪和心情都受到一點考驗。', requirements: {}, effects: { energy: -8, stress: 5, academic: 2 } },
@@ -121,5 +121,37 @@ export const EVENT_DEFINITIONS = [
     { id: 'save-flyer', label: '收下傳單看看時間', description: '留一個未來參加活動的可能。', requirements: {}, effects: { happiness: 1, social: 1 } },
     { id: 'ask-about-event', label: '多問幾句活動內容', description: '了解活動資訊，也和現場的人聊了幾句。', requirements: {}, effects: { social: 2, happiness: 2, energy: -1 } },
     { id: 'politely-decline', label: '婉拒並繼續行程', description: '專注完成原本的安排。', requirements: {}, effects: { academic: 1 } }
+  ] },
+  { id: 'random-baozhong-tea-festival', legacyMoneyScale: false, kind: 'random', category: 'campus_culture', title: '包種茶節的午後', description: '校園裡飄著茶香，朋友邀你去看看包種茶節的活動。你可以停下手邊安排，感受一下校園節慶的氣氛。', probability: 0.08, oncePerGame: true, tags: ['包種茶節','校園文化'], trigger: {}, choices: [
+    { id: 'join-tea-activity', label: '和朋友一起參加活動', description: '多認識一些校園文化，也和朋友留下共同回憶。', requirements: {}, effects: { social: 2, experience: 3, happiness: 3 } },
+    { id: 'learn-about-tea', label: '逛逛攤位了解包種茶', description: '花一點時間認識在地茶文化，帶著新話題回到日常。', requirements: {}, effects: { skills: 2, experience: 2, stress: -1 } },
+    { id: 'keep-current-plan', label: '先完成原本安排', description: '把活動留待下次，維持自己的步調。', requirements: {}, effects: { academic: 2 } }
+  ] },
+  { id: 'random-guide-road-lunch', legacyMoneyScale: false, kind: 'random', category: 'food', title: '指南路午餐選擇', description: '午餐時間，你和同學在指南路一帶討論要吃什麼。幾家熟悉的店都有人排隊，最後得在口味、花費和時間之間做決定。', probability: 0.1, oncePerGame: true, tags: ['指南路','日常'], trigger: {}, choices: [
+    { id: 'follow-friends-choice', label: '跟著同學挑一家新店', description: '多一次交流，也可能發現新的午餐選擇。', requirements: { minMoney: 2 }, effects: { money: -2, social: 2, experience: 1 } },
+    { id: 'choose-familiar-meal', label: '去常吃的店快速解決', description: '熟悉又省心，留一些時間準備下一件事。', requirements: { minMoney: 1 }, effects: { money: -1, stress: -1, happiness: 1 } },
+    { id: 'bring-lunch-back', label: '外帶回去和同學一起吃', description: '避開人潮，順便和同學聊聊近況。', requirements: { minMoney: 2 }, effects: { money: -2, social: 2, experience: 1 } }
+  ] },
+  { id: 'random-dorm-laundry', legacyMoneyScale: false, kind: 'random', category: 'dormitory', title: '洗衣間剛好有人在等', description: '你帶著一袋衣服走到洗衣間，發現幾台洗衣機都有人使用。室友建議你們一起安排接下來的時間。', probability: 0.08, oncePerGame: true, tags: ['宿舍生活'], trigger: {}, choices: [
+    { id: 'wait-and-chat', label: '等候時和室友聊天', description: '洗衣多花了一點時間，彼此也多熟悉一些。', requirements: {}, effects: { social: 2, experience: 1, stress: 1 } },
+    { id: 'come-back-later', label: '先回去做別的事', description: '把等待時間拿去完成一件小事，再回來處理衣服。', requirements: {}, effects: { academic: 1, stress: -1 } },
+    { id: 'coordinate-turns', label: '和大家協調使用順序', description: '幫忙安排輪流，讓等待過程更順暢。', requirements: {}, effects: { skills: 2, social: 1, experience: 2 } }
+  ] },
+  { id: 'random-campus-ghost-story', legacyMoneyScale: false, kind: 'random', category: 'campus_culture', title: '晚自習後聽見一則校園傳說', description: '晚自習結束後，同學說起一則流傳於學長姐之間的校園怪談。這只是未經證實的傳說，大家便把它當作故事聊聊，沒有把它當成校園事實。', probability: 0.05, oncePerGame: true, tags: ['校園傳說','未經證實'], trigger: {}, choices: [
+    { id: 'ask-for-story', label: '請同學把故事說完', description: '聽完一段傳聞故事，和同學笑著走回宿舍。', requirements: {}, effects: { social: 1, experience: 2, happiness: 1 } },
+    { id: 'share-another-tale', label: '分享自己聽過的趣聞', description: '大家交換各自聽來的故事，也提醒彼此它們都只是傳聞。', requirements: {}, effects: { social: 2, experience: 2 } },
+    { id: 'head-back-early', label: '先回去休息', description: '把夜晚留給休息，改天再聽大家聊天。', requirements: {}, effects: { stress: -2, happiness: 1 } }
   ] }
 ];
+
+export const EVENT_DEFINITIONS = EVENT_DEFINITIONS_RAW.map((event) => ({
+  ...event,
+  type: event.kind === 'random' ? 'RANDOM' : event.kind === 'special' ? 'ADVANCED' : 'MAIN',
+  tags: event.tags || [],
+  eligibleSemesters: event.eligibleSemesters || [1, 2, 3, 4, 5, 6, 7, 8],
+  conditions: event.conditions || event.trigger || {},
+  repeatable: event.repeatable ?? !event.oncePerGame,
+  cooldown: event.cooldown ?? null,
+  weight: event.weight ?? event.probability ?? 1,
+  choices: event.choices.map((choice) => ({ ...choice, outcome: choice.outcome || choice.description, flags: choice.flags || [] }))
+}));

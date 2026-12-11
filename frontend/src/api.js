@@ -22,11 +22,11 @@ export const api = {
   act: (id, actionId, idempotencyKey) => request(`/games/${encodeURIComponent(id)}/actions`, {
     method: 'POST', headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}, body: JSON.stringify({ actionId })
   }),
-  choose: (id, eventId, choiceId) => request(`/games/${encodeURIComponent(id)}/events/${encodeURIComponent(eventId)}/choices`, {
-    method: 'POST', body: JSON.stringify({ choiceId })
+  choose: (id, eventId, choiceId, idempotencyKey = crypto.randomUUID()) => request(`/games/${encodeURIComponent(id)}/events/${encodeURIComponent(eventId)}/choices`, {
+    method: 'POST', headers: { 'Idempotency-Key': idempotencyKey }, body: JSON.stringify({ choiceId })
   }),
-  chooseCustom: (id, eventId, customDecision) => request(`/games/${encodeURIComponent(id)}/events/${encodeURIComponent(eventId)}/choices`, {
-    method: 'POST', body: JSON.stringify({ customDecision })
+  chooseCustom: (id, eventId, customDecision, idempotencyKey = crypto.randomUUID()) => request(`/games/${encodeURIComponent(id)}/events/${encodeURIComponent(eventId)}/choices`, {
+    method: 'POST', headers: { 'Idempotency-Key': idempotencyKey }, body: JSON.stringify({ customDecision })
   }),
   generateNarrative: (id) => request(`/games/${encodeURIComponent(id)}/narrative`, { method: 'POST', body: JSON.stringify({}) }),
   getEvents: (id) => request(`/games/${encodeURIComponent(id)}/events`),

@@ -28,10 +28,10 @@ export const eventController = {
     if (hasCustomDecision) {
       const customDecision = body.customDecision.trim();
       if (customDecision.length < 3 || customDecision.length > 280) return failure(res, 400, 'VALIDATION_ERROR', 'customDecision must be between 3 and 280 characters.');
-      const result = await eventService.chooseCustom(req.params.gameId, req.params.eventId, customDecision);
+      const result = await eventService.chooseCustom(req.params.gameId, req.params.eventId, customDecision, req.get('Idempotency-Key') || null);
       return result ? success(res, result) : notFound(res);
     }
-    const result = await eventService.choose(req.params.gameId, req.params.eventId, body.choiceId.trim());
+    const result = await eventService.choose(req.params.gameId, req.params.eventId, body.choiceId.trim(), req.get('Idempotency-Key') || null);
     return result ? success(res, result) : notFound(res);
   })
 };

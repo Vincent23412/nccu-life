@@ -1,6 +1,6 @@
 # 政大大學生模擬器
 
-以國立政治大學校園生活為背景的大學生模擬器，提供遊戲存檔、回合行動、時間推進、事件選擇、自訂決定與 AI 校園旁白。
+以國立政治大學校園生活為背景的大學生模擬器，透過事件回合推進四年大學生活，包含角色數值、自訂 AI 決策、RAG 校園旁白與畢業結算。
 
 ## 技術架構
 
@@ -78,7 +78,7 @@ npm run dev:frontend
 
 ## 資料庫初始化與更新
 
-`pgvector/pgvector:pg16` 容器會在首次建立資料目錄時執行 `database/init/001_schema.sql`。每次後端啟動時，更新管理程式會依檔名順序套用尚未執行的 `database/migrations/` SQL 檔，並將完成項目記錄在 `schema_migrations`。`002_core_game_engine.sql` 加入遊戲版本、學年、事件處理資訊與具冪等性的行動紀錄。`003_myai_voyage_embeddings.sql` 新增 1024 維 Voyage 向量欄位與索引，同時保留舊的向量欄位和資料。
+`pgvector/pgvector:pg16` 容器會在首次建立資料目錄時執行 `database/init/001_schema.sql`。每次後端啟動時，更新管理程式會依檔名順序套用尚未執行的 `database/migrations/` SQL 檔，並將完成項目記錄在 `schema_migrations`。`002_core_game_engine.sql` 加入遊戲版本與舊版行動紀錄。`003_myai_voyage_embeddings.sql` 新增 1024 維 Voyage 向量欄位與索引。`004_graduation_gameplay.sql` 加入六項核心屬性、八學期事件進度、事件決策冪等結果與畢業結算，並轉換舊金額尺度。
 
 ## 知識匯入與向量嵌入
 
@@ -102,7 +102,7 @@ docker compose exec backend npm run seed:embeddings
 
 端點、請求格式、回應範例與錯誤碼請參考 [API 文件](docs/api.md)及 [OpenAPI 規格](docs/openapi.yaml)。遊戲建立、行動與事件選擇會保存到 PostgreSQL。行動 API 可使用 `Idempotency-Key` 避免重試時重複執行。目前沒有實作使用者驗證。
 
-遊戲畫面的「AI 校園旁白」按鈕會呼叫後端 `POST /api/games/{gameId}/narrative`；後端再使用 MyAI168 OpenAI 相容的 `POST /responses` 產生內容並回傳前端。請設定 `API_KEY`、`OPENAI_BASE_URL=https://www.myai168.com/nccu/api/openai/v1`、`LLM_MODEL=gpt-6.1-sol` 與 `AI_ENABLED=true`，並只將金鑰留在後端環境。可用 `docker compose exec backend npm run test:ai` 驗證 AI 連線；此呼叫會使用服務額度。
+主線以固定 20 個 `MAIN` 事件回合推進；額外 `ADVANCED`／`RANDOM` 事件不計入主線。完成主線後自動保存畢業評級與稱號。舊 Action API 保留相容路徑但不再推進遊戲。AI 旁白呼叫 `POST /api/games/{gameId}/narrative`，自訂決策則由事件選擇 API 使用結構化 AI 結果。
 
 執行遊戲規則測試：
 

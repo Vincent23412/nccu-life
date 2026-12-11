@@ -12,6 +12,7 @@ router.param('gameId', (req, res, next, gameId) => {
 router.post('/', gameController.create);
 router.get('/', gameController.list);
 router.get('/:gameId', gameController.get);
+router.get('/:gameId/graduation', gameController.graduation);
 router.delete('/:gameId', gameController.delete);
 router.get('/:gameId/actions', gameController.actions);
 router.post('/:gameId/actions', gameController.act);

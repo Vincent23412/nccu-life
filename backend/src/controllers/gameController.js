@@ -27,6 +27,13 @@ export const gameController = {
     return game ? success(res, game) : notFound(res);
   }),
 
+  graduation: wrap(async (req, res) => {
+    const game = await gameService.get(req.params.gameId);
+    if (!game) return notFound(res);
+    if (game.state.gameStatus !== 'graduated') return failure(res, 409, 'GRADUATION_PENDING', 'Graduation is available after all main and pending extra events are resolved.');
+    return success(res, game.state.graduationResult);
+  }),
+
   delete: wrap(async (req, res) => {
     const deleted = await gameService.delete(req.params.gameId);
     return deleted ? success(res, { deleted: true }) : notFound(res);

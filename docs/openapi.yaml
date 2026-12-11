@@ -96,16 +96,40 @@ paths:
                           deleted: { type: boolean, const: true }
         '400': { $ref: '#/components/responses/InvalidGameId' }
         '404': { $ref: '#/components/responses/GameNotFound' }
+  /games/{gameId}/graduation:
+    parameters:
+      - $ref: '#/components/parameters/GameId'
+    get:
+      tags: [遊戲]
+      operationId: getGraduationResult
+      summary: 讀取畢業結算
+      description: 第 20 個主線事件及其額外待處理事件全部完成後，自動保存並回傳畢業評級、分數、最終數值與稱號。
+      responses:
+        '200':
+          description: 已保存的畢業結算
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessEnvelope'
+                  - type: object
+                    properties:
+                      data: { $ref: '#/components/schemas/GraduationResult' }
+        '409':
+          description: 尚未完成所有主線及額外事件
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
   /games/{gameId}/actions:
     parameters:
       - $ref: '#/components/parameters/GameId'
     get:
       tags: [行動]
       operationId: listGameActions
-      summary: 取得符合目前時段與資源條件的行動
+      summary: 舊版相容端點，回傳空陣列
       responses:
         '200':
-          description: 可執行的行動定義；待處理事件會阻擋行動並回傳空陣列
+          description: 主線由事件回合推進，Action 已退役
           content:
             application/json:
               schema:
@@ -119,8 +143,8 @@ paths:
     post:
       tags: [行動]
       operationId: executeGameAction
-      summary: 以資料庫交易執行行動
-      description: 套用行動效果、推進時間、記錄歷史，並可能建立待處理的規則事件。
+      summary: 舊版相容端點，已停用
+      description: 回傳 409 ACTION_SYSTEM_RETIRED，不會修改存檔；請改用事件選擇端點。
       parameters:
         - name: Idempotency-Key
           in: header
@@ -134,15 +158,8 @@ paths:
             schema: { $ref: '#/components/schemas/ExecuteActionRequest' }
             example: { actionId: study }
       responses:
-        '200':
-          description: 更新後的遊戲、實際數值變化及可能觸發的事件
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/ActionResultResponse' }
-        '400': { $ref: '#/components/responses/ActionError' }
-        '404': { $ref: '#/components/responses/GameNotFound' }
         '409':
-          description: 待處理事件會阻擋一般行動
+          description: 一般行動已停用，改由事件選擇推進主線
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -203,10 +220,10 @@ paths:
     get:
       tags: [事件]
       operationId: getCurrentEvent
-      summary: 取得待處理事件或最近事件
+      summary: 取得目前待處理事件
       responses:
         '200':
-          description: 目前事件；若尚未發生事件則為 null
+          description: 目前待處理事件；沒有待處理事件時回傳 null
           content:
             application/json:
               schema:
@@ -232,7 +249,13 @@ paths:
       tags: [事件]
       operationId: chooseEventOption
       summary: 選擇事件選項或提交自訂決定
-      description: 提供預設選項的 choiceId，或提供 3–280 字的 customDecision。AI 會評估自訂決定；後端驗證並限制數值變化後，在同一資料庫交易中更新狀態及解決事件。處理事件不會推進時間。
+      description: 提供預設選項的 choiceId，或提供 3–280 字的 customDecision。AI 在交易外參考目前狀態、選擇歷史與 RAG Context 產生 outcome 及六項核心效果；後端將每項效果限制在 ±10，取得 AI 結果後鎖定存檔並重新驗證版本，再於交易內保存。處理事件不會推進日曆。
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: 同一遊戲重試相同決策時重用此金鑰以回傳已保存結果。
+          schema: { type: string, maxLength: 128 }
       requestBody:
         required: true
         content:
@@ -259,13 +282,8 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
-        '401':
-          description: AI 服務拒絕自訂決定請求所使用的 API 金鑰
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
         '409':
-          description: 事件已經解決
+          description: 事件已解決、AI 評估期間遊戲版本已改變，或遊戲已畢業
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -346,16 +364,24 @@ components:
         academicYear: { type: integer, minimum: 1 }
     GameState:
       type: object
-      required: [money, energy, stress, happiness, academic, social, credits, semester, week, day, period, location]
+      required: [money, energy, stress, happiness, academic, skills, social, experience, mainEventsCompleted, mainEventsTotal, advancedEventsCompleted, randomEventsCompleted, gameStatus, graduationResult, semester, week, day, period, location]
       properties:
-        money: { type: integer, minimum: 0 }
+        money: { type: integer, minimum: 0, maximum: 200, description: 抽象經濟資源點數，不是新台幣。 }
         energy: { type: integer, minimum: 0, maximum: 100 }
-        stress: { type: integer, minimum: 0, maximum: 100 }
+        stress: { type: integer, minimum: 0, maximum: 200 }
         happiness: { type: integer, minimum: 0, maximum: 100 }
-        academic: { type: integer, minimum: 0, maximum: 100 }
-        social: { type: integer, minimum: 0, maximum: 100 }
+        academic: { type: integer, minimum: 0, maximum: 200 }
+        skills: { type: integer, minimum: 0, maximum: 200 }
+        social: { type: integer, minimum: 0, maximum: 200 }
+        experience: { type: integer, minimum: 0, maximum: 200 }
         credits: { type: integer }
-        semester: { type: string, enum: [第一學期, 第二學期] }
+        mainEventsCompleted: { type: integer, minimum: 0, maximum: 20 }
+        mainEventsTotal: { type: integer, const: 20 }
+        advancedEventsCompleted: { type: integer, minimum: 0 }
+        randomEventsCompleted: { type: integer, minimum: 0 }
+        gameStatus: { type: string, enum: [in_progress, graduated] }
+        graduationResult: { anyOf: [{ $ref: '#/components/schemas/GraduationResult' }, { type: 'null' }] }
+        semester: { type: string, enum: [大一上, 大一下, 大二上, 大二下, 大三上, 大三下, 大四上, 大四下] }
         week: { type: integer, minimum: 1, maximum: 18 }
         day: { type: integer, minimum: 1, maximum: 7, description: "1 代表星期一，7 代表星期日。" }
         period: { type: string, enum: [Morning, Afternoon, Evening, Night] }
@@ -368,19 +394,53 @@ components:
         label: { type: string }
         description: { type: string }
         available: { type: boolean }
+    GraduationTitle:
+      type: object
+      required: [id, title]
+      properties:
+        id: { type: string }
+        title: { type: string }
+    GraduationResult:
+      type: object
+      required: [rating, score, completedAt, finalStats, titles, advancedEvents]
+      properties:
+        rating: { type: string }
+        score: { type: integer, minimum: 0, maximum: 200 }
+        completedAt: { type: string, format: date-time }
+        finalStats:
+          type: object
+          required: [academic, skills, social, stress, money, experience]
+          properties:
+            academic: { type: integer, minimum: 0, maximum: 200 }
+            skills: { type: integer, minimum: 0, maximum: 200 }
+            social: { type: integer, minimum: 0, maximum: 200 }
+            stress: { type: integer, minimum: 0, maximum: 200 }
+            money: { type: integer, minimum: 0, maximum: 200 }
+            experience: { type: integer, minimum: 0, maximum: 200 }
+        titles: { type: array, items: { $ref: '#/components/schemas/GraduationTitle' } }
+        advancedEvents: { type: array, items: { type: object, additionalProperties: true } }
     Event:
       type: object
-      required: [id, eventKey, title, description, category, status, choices, createdAt]
+      required: [id, eventKey, type, title, description, category, status, choices, createdAt]
       properties:
         id: { type: string, format: uuid }
         eventKey: { type: string }
+        type: { type: string, enum: [MAIN, ADVANCED, RANDOM] }
         title: { type: string }
         description: { type: string }
         category: { type: string }
         status: { type: string, enum: [pending, resolved] }
+        semesterNumber: { type: [integer, 'null'], minimum: 1, maximum: 8 }
+        eventIndex: { type: [integer, 'null'], minimum: 1, maximum: 3 }
         choices: { type: array, items: { $ref: '#/components/schemas/Choice' } }
         choiceId: { type: [string, 'null'] }
         effects: { type: object, additionalProperties: true }
+        outcome: { type: [string, 'null'] }
+        statsBefore: { type: [object, 'null'], additionalProperties: { type: integer } }
+        statsAfter: { type: [object, 'null'], additionalProperties: { type: integer } }
+        unlockedAt: { type: [string, 'null'], format: date-time }
+        triggeredAt: { type: [string, 'null'], format: date-time }
+        successful: { type: [boolean, 'null'] }
         actionId: { type: [string, 'null'] }
         createdAt: { type: string, format: date-time }
     Action:

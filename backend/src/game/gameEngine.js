@@ -64,7 +64,7 @@ export function applyEffects(state, effects = {}) {
 
 export function calculateChanges(before, after) {
   const changes = {};
-  for (const key of ['money', 'energy', 'stress', 'happiness', 'academic', 'social', 'credits']) {
+  for (const key of ['money', 'energy', 'stress', 'happiness', 'academic', 'skills', 'social', 'experience', 'credits']) {
     const change = (after[key] ?? 0) - (before[key] ?? 0);
     if (change !== 0) changes[key] = change;
   }
@@ -149,6 +149,7 @@ export function serializeEvent(event, state) {
   return {
     id: event.id,
     eventKey: event.eventKey ?? event.event_key ?? null,
+    type: event.type ?? event.event_type ?? null,
     title: event.title,
     description: event.description,
     category: event.category,
@@ -159,6 +160,15 @@ export function serializeEvent(event, state) {
     })),
     choiceId: event.choiceId ?? event.choice_id ?? null,
     effects: event.effects || {},
+    outcome: event.outcome || null,
+    semesterNumber: event.semesterNumber ?? event.semester_number ?? null,
+    eventIndex: event.eventIndex ?? event.event_index ?? null,
+    statsBefore: event.statsBefore ?? event.stats_before ?? null,
+    statsAfter: event.statsAfter ?? event.stats_after ?? null,
+    tags: event.tags ?? event.event_tags ?? [],
+    unlockedAt: event.unlockedAt ?? event.unlocked_at ?? null,
+    triggeredAt: event.triggeredAt ?? event.triggered_at ?? null,
+    successful: event.successful ?? null,
     createdAt: event.createdAt ?? event.created_at
   };
 }
