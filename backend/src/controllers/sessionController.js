@@ -2,6 +2,7 @@ import { GAME_RULES } from '../config/gameRules.js';
 import { aiService } from '../services/aiService.js';
 import { gameService } from '../services/gameService.js';
 import { ragService } from '../services/ragService.js';
+import { buildCampusNarrativeContext } from '../services/contextBuilder.js';
 
 const success = (res, data, status = 200) => res.status(status).json({ success: true, data });
 const failure = (res, status, code, message) => res.status(status).json({ success: false, error: { code, message } });
@@ -192,18 +193,21 @@ export const sessionController = {
     if (!isUuid(sessionId)) return failure(res, 400, 'INVALID_SESSION_ID', 'session_id must be a UUID');
     const game = await gameService.get(sessionId);
     if (!game) return failure(res, 404, 'SESSION_NOT_FOUND', 'Game session not found');
-    const query = `政大校園生活。玩家目前${game.state.semester}第${game.state.week}週${game.state.period}，目前位置是${game.state.location}。`;
+    const cached = await gameService.getLatestNarrative(sessionId);
+    if (cached?.narrative) return success(res, cached.narrative);
+    const latestResolved = game.events.find((event) => event.status === 'resolved');
+    const latestDecision = latestResolved?.choices?.find((choice) => choice.id === latestResolved.choiceId)?.label || latestResolved?.choiceId || '';
+    const query = `政大校園生活。${game.state.semester}，玩家位於${game.state.location}。最近事件：${latestResolved?.title || '大學生活'}。選擇：${latestDecision}。結果：${latestResolved?.outcome || ''}`;
     let retrievedContext = [];
     try { retrievedContext = await ragService.retrieve(query, 5); }
     catch (error) { console.warn('Narrative RAG retrieval failed; continuing without retrieved context:', error.code || error.message); }
-    const result = await aiService.generateStory({
-      playerState: game.state,
-      gameTime: { semester: game.state.semester, week: game.state.week, day: game.state.day, period: game.state.period },
-      location: game.state.location,
-      action: game.events.find((event) => event.status === 'resolved')?.outcome || '校園生活',
-      retrievedContext,
-      rules: '只生成敘事，不得改動遊戲數值或虛構具體校務規定。'
-    });
-    return success(res, { ...result, ragChunks: retrievedContext.length });
+    const narrativeContext = buildCampusNarrativeContext({ game, retrievedContext });
+    const result = await aiService.generateStory(narrativeContext);
+    const payload = { ...result, ragChunks: retrievedContext.length };
+    if (latestResolved && gameService.saveNarrative) {
+      const persisted = await gameService.saveNarrative(latestResolved.id, payload);
+      return success(res, persisted);
+    }
+    return success(res, payload);
   })
 };

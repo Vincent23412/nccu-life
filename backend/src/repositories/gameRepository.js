@@ -161,6 +161,17 @@ export const gameRepository = {
     return rows[0]?.result_json || null;
   },
 
+  async getLatestNarrative(gameId) {
+    const { rows } = await pool.query(`SELECT id,narrative_json FROM game_events WHERE game_id=$1 AND status='resolved' ORDER BY resolved_at DESC,id DESC LIMIT 1`, [gameId]);
+    return rows[0] ? { eventId: rows[0].id, narrative: rows[0].narrative_json } : null;
+  },
+
+  async saveNarrative(eventId, narrative) {
+    await pool.query(`UPDATE game_events SET narrative_json=$2 WHERE id=$1 AND status='resolved' AND narrative_json IS NULL`, [eventId, narrative]);
+    const { rows } = await pool.query('SELECT narrative_json FROM game_events WHERE id=$1', [eventId]);
+    return rows[0]?.narrative_json || narrative;
+  },
+
   async insertAction(client, data) {
     const { rows } = await client.query(`INSERT INTO game_action_history(game_id,action_id,action_name,period_before,period_after,state_before,state_after,effects,request_id)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`, [data.gameId,data.actionId,data.actionName,data.periodBefore,data.periodAfter,data.stateBefore,data.stateAfter,data.effects,data.requestId]);

@@ -6,6 +6,8 @@ import { aiService } from './aiService.js';
 import { ragService } from './ragService.js';
 import { applyEffects, calculateChanges, assertChoiceAvailable, GameRuleError, serializeEvent } from '../game/gameEngine.js';
 import { evaluateGraduation, normalizeLegacyEvent, SEMESTER_NAMES, semesterName } from '../game/progression.js';
+import { buildEventResolutionContext } from './contextBuilder.js';
+import { effectBudgetFor, sanitizeFallbackEffects, validateEventResolution } from '../validators/aiResponse.validator.js';
 
 const STAT_KEYS = GAME_RULES.coreStats;
 const numeric = (value) => Number.isFinite(Number(value)) ? Number(value) : 0;
@@ -120,13 +122,41 @@ export function createGameService({ repository = gameRepository, random = Math.r
     let retrievedContext = [];
     try { retrievedContext = await rag.retrieve(query, 5); }
     catch (error) { console.warn('Decision RAG retrieval failed:', error.code || error.message); }
-    const aiResult = await ai.evaluateEventDecision({
-      playerState: snapshot.state,
-      history: snapshot.events.filter((event) => event.status === 'resolved').slice(0, 10).map((event) => ({ type: event.type, eventKey: event.eventKey, choiceId: event.choiceId, outcome: event.outcome })),
-      event: { title: snapEvent.title, description: snapEvent.description, category: snapEvent.category, type: snapEvent.type, choices: snapChoices.map(({ id, label, description }) => ({ id, label, description })) },
+    const history = snapshot.events.filter((event) => event.status === 'resolved').slice(0, 10).map((event) => ({
+      type: event.type, eventKey: event.eventKey, title: event.title, semester: event.semesterNumber,
+      status: event.status,
+      choiceId: event.choiceId,
+      decision: event.choices?.find((choice) => choice.id === event.choiceId)?.label || event.choiceId,
+      effects: event.effects, outcome: event.outcome, tags: event.tags
+    }));
+    const eventType = snapEvent.event_type || snapEvent.type;
+    const aiContext = buildEventResolutionContext({
+      game: snapshot,
+      event: { ...snapEvent, type: eventType, choices: snapChoices },
       decision: playerDecision,
-      retrievedContext
+      history,
+      retrievedContext,
+      effectConstraints: {
+        perStatLimit: GAME_RULES.aiEffects.perStatLimit,
+        totalAbsoluteBudget: effectBudgetFor(eventType),
+        availableMoney: numeric(snapshot.state.money)
+      }
     });
+    let aiResult;
+    try {
+      aiResult = await ai.evaluateEventDecision(aiContext);
+      const errors = validateEventResolution(aiResult, { eventType, money: numeric(snapshot.state.money), maxEffect: GAME_RULES.aiEffects.perStatLimit });
+      if (errors.length) throw Object.assign(new Error(`AI response failed business validation: ${errors.join('; ')}`), { code: 'AI_INVALID_RESPONSE', status: 502 });
+    } catch (error) {
+      if (customDecision) throw new GameRuleError(error.code || 'AI_UNAVAILABLE', 'AI 暫時無法安全結算自訂決策，請稍後重試。', error.status || 503);
+      const fallbackChoice = selectedChoice;
+      aiResult = {
+        outcome: fallbackChoice.outcome || fallbackChoice.description || `你選擇了「${fallbackChoice.label}」，但 AI 暫時無法連線；先依事件選項的基本結果結算。`,
+        successful: false,
+        effects: sanitizeFallbackEffects(fallbackChoice, { money: numeric(snapshot.state.money), eventType })
+      };
+      console.warn('Event AI unavailable or invalid; used validated fixed-choice fallback:', error.code || error.message);
+    }
 
     return repository.withTransaction(async (client) => {
       if (!await repository.lockGame(client, gameId)) return null;
@@ -146,11 +176,10 @@ export function createGameService({ repository = gameRepository, random = Math.r
       let effects;
       let outcome;
       let storedChoices;
-      const ranges = Object.fromEntries(STAT_KEYS.map((key) => [key, [-10, 10]]));
       effects = Object.fromEntries(STAT_KEYS.map((key) => {
         const value = Number(aiResult.effects?.[key]);
         if (!Number.isInteger(value)) throw new GameRuleError('AI_INVALID_RESPONSE', `AI returned an invalid ${key} effect.`, 502);
-        return [key, Math.max(ranges[key][0], Math.min(ranges[key][1], value))];
+        return [key, value];
       }));
       if (typeof aiResult.outcome !== 'string' || !aiResult.outcome.trim()) throw new GameRuleError('AI_INVALID_RESPONSE', 'AI returned no outcome.', 502);
       outcome = aiResult.outcome.trim();
@@ -207,6 +236,8 @@ export function createGameService({ repository = gameRepository, random = Math.r
     async list() { return repository.list(); },
     async get(gameId) { return serializeGame(await (repository.ensureMainPlan ? repository.ensureMainPlan(gameId, random) : repository.get(gameId))); },
     async delete(gameId) { return repository.delete(gameId); },
+    async getLatestNarrative(gameId) { return repository.getLatestNarrative?.(gameId) || null; },
+    async saveNarrative(eventId, narrative) { return repository.saveNarrative?.(eventId, narrative) || narrative; },
     async choose(gameId, eventId, choiceId, requestId) { return resolveChoice({ gameId, eventId, choiceId, requestId }); },
     async chooseCustom(gameId, eventId, customDecision, requestId) { return resolveChoice({ gameId, eventId, customDecision, requestId }); }
   };

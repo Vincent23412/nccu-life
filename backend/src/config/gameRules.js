@@ -26,6 +26,7 @@ export const GAME_RULES = Object.freeze({
     energy: [0, 100], happiness: [0, 100]
   }),
   coreStats: Object.freeze(['academic', 'skills', 'social', 'stress', 'money', 'experience']),
+  aiEffects: Object.freeze({ perStatLimit: 10, generalBudget: 18, advancedBudget: 30, validationRetries: 1 }),
   semesterMainEventCounts: Object.freeze([3, 2, 3, 2, 3, 2, 3, 2]),
   maxEventsPerTurn: 1,
   randomEventProbability: 0.18,
