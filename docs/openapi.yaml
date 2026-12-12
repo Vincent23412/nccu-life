@@ -1,39 +1,38 @@
 openapi: 3.1.0
 info:
-  title: 政大大學生模擬器 API
-  version: 2.0.0
-  description: 政大校園生活模擬器的 API，以 PostgreSQL 保存遊戲資料。
+  title: 政大大學生模擬器 Session API
+  version: 3.0.0
+  description: 以 session_id 管理政大生活模擬遊戲；舊版 /games 路由已移除。
 servers:
   - url: http://localhost:8080/api
     description: 本機 Nginx API 閘道
 tags:
-  - name: 健康檢查
-  - name: 遊戲
-  - name: 行動
-  - name: 事件
+  - name: Session
+  - name: 遊戲流程
+  - name: 系統
 paths:
   /health:
     get:
-      tags: [健康檢查]
+      tags: [系統]
       operationId: getHealth
-      summary: 檢查後端與依賴服務健康狀態
+      summary: 檢查 Backend 與資料服務
       responses:
         '200':
-          description: PostgreSQL 與 Redis 均可連線
+          description: Backend、PostgreSQL 與 Redis 正常
           content:
             application/json:
               schema: { $ref: '#/components/schemas/HealthResponse' }
         '503':
-          description: PostgreSQL 或 Redis 無法使用
+          description: 至少一項依賴服務無法使用
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/DegradedHealthResponse' }
+              schema: { $ref: '#/components/schemas/HealthResponse' }
   /generate-background:
     post:
-      tags: [遊戲]
+      tags: [Session]
       operationId: generateBackground
-      summary: 建立遊戲 session 與角色背景
-      description: 建立既有遊戲存檔並以其 UUID 作為 session_id；主線事件計畫會同步抽選並保存。
+      summary: 建立遊戲 session 與玩家角色
+      description: 建立存檔並持久化 20 個 MAIN 事件計畫。
       requestBody:
         required: true
         content:
@@ -48,44 +47,41 @@ paths:
             example: { player_name: 小明, department: 政治系, academic_year: 1 }
       responses:
         '201':
-          description: Session 已建立
+          description: Session 建立成功
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/SuccessEnvelope' }
+              schema: { $ref: '#/components/schemas/SuccessResponse' }
         '400': { $ref: '#/components/responses/ValidationError' }
   /generate-story:
     post:
-      tags: [事件]
+      tags: [遊戲流程]
       operationId: generateStory
-      summary: 取得 session 目前待處理事件
-      description: 回傳已持久化的目前事件；重複呼叫不會重新抽選。
+      summary: 讀取目前事件與遊戲狀態
+      description: 讀取持久化事件；重複呼叫不會重新抽題。
       requestBody:
         required: true
         content:
           application/json:
-            schema:
-              type: object
-              required: [session_id]
-              properties:
-                session_id: { type: string, format: uuid }
+            schema: { $ref: '#/components/schemas/SessionRequest' }
       responses:
         '200':
-          description: 目前事件，或沒有待處理事件時的結束狀態
+          description: 目前事件與 session 狀態
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/SuccessEnvelope' }
-        '400': { $ref: '#/components/responses/ValidationError' }
-        '404': { $ref: '#/components/responses/GameNotFound' }
+              schema: { $ref: '#/components/schemas/SuccessResponse' }
+        '400': { $ref: '#/components/responses/InvalidSession' }
+        '404': { $ref: '#/components/responses/SessionNotFound' }
   /resolve-event:
     post:
-      tags: [事件]
-      operationId: resolveSessionEvent
-      summary: 結算 session 目前事件的選擇
-      description: 固定選項與自訂文字都會交由 AI 產生事件結果與六項數值效果；固定選項只描述玩家行動方向，不套用預設效果。
+      tags: [遊戲流程]
+      operationId: resolveEvent
+      summary: 由 AI 結算玩家決策
+      description: 預設選項與自訂行動都由 AI 產生 outcome 和六項數值效果，不使用選項的預設效果。每項 AI 效果由 Backend 限制在 ±10。
       parameters:
         - name: Idempotency-Key
           in: header
           required: false
+          description: 重試相同選擇時使用相同金鑰。
           schema: { type: string, maxLength: 128 }
       requestBody:
         required: true
@@ -101,350 +97,116 @@ paths:
                   required: [event_id]
                   properties:
                     event_id: { type: string, format: uuid }
-                selected_option: { type: string, minLength: 1 }
-            example: { session_id: '00000000-0000-4000-8000-000000000000', event: { event_id: '00000000-0000-4000-8000-000000000001' }, selected_option: wait-for-shuttle }
+                selected_option:
+                  type: string
+                  minLength: 1
+                  description: 預設 option ID／標籤，或 3–280 字自訂決策。
       responses:
         '200':
-          description: 選擇已保存，並回傳結果與更新後狀態
+          description: AI 結果、數值變化及更新後狀態
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/SuccessEnvelope' }
+              schema: { $ref: '#/components/schemas/SuccessResponse' }
         '400': { $ref: '#/components/responses/ValidationError' }
-        '404': { $ref: '#/components/responses/GameNotFound' }
+        '404': { $ref: '#/components/responses/SessionNotFound' }
         '409':
-          description: 指定事件不是目前待處理事件，或遊戲狀態已改變
+          description: 指定事件不是目前待處理事件或存檔版本已變更
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '502':
+          description: AI 回傳格式無效
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '503':
+          description: AI 未啟用或尚未設定金鑰
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
   /generate-result:
     post:
-      tags: [遊戲]
+      tags: [遊戲流程]
       operationId: generateResult
-      summary: 取得已保存的畢業結局
+      summary: 取得已保存的畢業結算
       requestBody:
         required: true
         content:
           application/json:
-            schema:
-              type: object
-              required: [session_id]
-              properties:
-                session_id: { type: string, format: uuid }
+            schema: { $ref: '#/components/schemas/SessionRequest' }
       responses:
         '200':
-          description: 畢業結算資料
+          description: 畢業評級、最終數值與關鍵決定
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/SuccessEnvelope' }
-        '400': { $ref: '#/components/responses/ValidationError' }
-        '404': { $ref: '#/components/responses/GameNotFound' }
+              schema: { $ref: '#/components/schemas/SuccessResponse' }
+        '400': { $ref: '#/components/responses/InvalidSession' }
+        '404': { $ref: '#/components/responses/SessionNotFound' }
         '409':
-          description: 遊戲尚未畢業
+          description: 尚未完成主線與額外事件
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
-  /games:
+  /list-sessions:
     post:
-      tags: [遊戲]
-      operationId: createGame
-      summary: 建立並保存遊戲
+      tags: [Session]
+      operationId: listSessions
+      summary: 列出保存的遊戲 session
       requestBody:
         required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/CreateGameRequest' }
-            example: { playerName: 小明, department: 政治系, academicYear: 1 }
-      responses:
-        '201':
-          description: 已建立遊戲與初始狀態
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/GameResponse' }
-        '400': { $ref: '#/components/responses/ValidationError' }
-    get:
-      tags: [遊戲]
-      operationId: listGames
-      summary: 列出已保存的遊戲
-      responses:
-        '200':
-          description: 已保存的遊戲，依建立時間由新到舊排列
-          content:
-            application/json:
-              schema:
-                allOf:
-                  - $ref: '#/components/schemas/SuccessEnvelope'
-                  - type: object
-                    properties:
-                      data: { type: array, items: { $ref: '#/components/schemas/GameSummary' } }
-  /games/{gameId}:
-    parameters:
-      - $ref: '#/components/parameters/GameId'
-    get:
-      tags: [遊戲]
-      operationId: getGame
-      summary: 讀取完整遊戲狀態與紀錄
-      responses:
-        '200':
-          description: 已保存的遊戲資料
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/GameResponse' }
-        '400': { $ref: '#/components/responses/InvalidGameId' }
-        '404': { $ref: '#/components/responses/GameNotFound' }
-    delete:
-      tags: [遊戲]
-      operationId: deleteGame
-      summary: 刪除遊戲及其關聯紀錄
-      responses:
-        '200':
-          description: 遊戲已刪除
-          content:
-            application/json:
-              schema:
-                allOf:
-                  - $ref: '#/components/schemas/SuccessEnvelope'
-                  - type: object
-                    properties:
-                      data:
-                        type: object
-                        properties:
-                          deleted: { type: boolean, const: true }
-        '400': { $ref: '#/components/responses/InvalidGameId' }
-        '404': { $ref: '#/components/responses/GameNotFound' }
-  /games/{gameId}/graduation:
-    parameters:
-      - $ref: '#/components/parameters/GameId'
-    get:
-      tags: [遊戲]
-      operationId: getGraduationResult
-      summary: 讀取畢業結算
-      description: 第 20 個主線事件及其額外待處理事件全部完成後，自動保存並回傳畢業評級、分數、最終數值與稱號。
-      responses:
-        '200':
-          description: 已保存的畢業結算
-          content:
-            application/json:
-              schema:
-                allOf:
-                  - $ref: '#/components/schemas/SuccessEnvelope'
-                  - type: object
-                    properties:
-                      data: { $ref: '#/components/schemas/GraduationResult' }
-        '409':
-          description: 尚未完成所有主線及額外事件
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
-  /games/{gameId}/actions:
-    parameters:
-      - $ref: '#/components/parameters/GameId'
-    get:
-      tags: [行動]
-      operationId: listGameActions
-      summary: 舊版相容端點，回傳空陣列
-      responses:
-        '200':
-          description: 主線由事件回合推進，Action 已退役
-          content:
-            application/json:
-              schema:
-                allOf:
-                  - $ref: '#/components/schemas/SuccessEnvelope'
-                  - type: object
-                    properties:
-                      data: { type: array, items: { $ref: '#/components/schemas/Action' } }
-        '400': { $ref: '#/components/responses/InvalidGameId' }
-        '404': { $ref: '#/components/responses/GameNotFound' }
-    post:
-      tags: [行動]
-      operationId: executeGameAction
-      summary: 舊版相容端點，已停用
-      description: 回傳 409 ACTION_SYSTEM_RETIRED，不會修改存檔；請改用事件選擇端點。
-      parameters:
-        - name: Idempotency-Key
-          in: header
-          required: false
-          description: 對同一遊戲重試相同行動請求時，重複使用此金鑰以避免重複套用效果。
-          schema: { type: string, maxLength: 128 }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/ExecuteActionRequest' }
-            example: { actionId: study }
-      responses:
-        '409':
-          description: 一般行動已停用，改由事件選擇推進主線
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
-  /games/{gameId}/events:
-    parameters:
-      - $ref: '#/components/parameters/GameId'
-    get:
-      tags: [事件]
-      operationId: listGameEvents
-      summary: 取得事件紀錄，依時間由新到舊排列
-      responses:
-        '200':
-          description: 公開的事件紀錄
-          content:
-            application/json:
-              schema:
-                allOf:
-                  - $ref: '#/components/schemas/SuccessEnvelope'
-                  - type: object
-                    properties:
-                      data: { type: array, items: { $ref: '#/components/schemas/Event' } }
-        '400': { $ref: '#/components/responses/InvalidGameId' }
-        '404': { $ref: '#/components/responses/GameNotFound' }
-  /games/{gameId}/narrative:
-    parameters:
-      - $ref: '#/components/parameters/GameId'
-    post:
-      tags: [遊戲]
-      operationId: generateGameNarrative
-      summary: 為目前遊戲生成 AI 旁白
-      description: 呼叫已設定的 AI 服務，不會修改已保存的遊戲狀態，且可能使用服務額度。
-      requestBody:
-        required: false
         content:
           application/json:
             schema: { type: object, additionalProperties: false }
       responses:
         '200':
-          description: AI 服務實際生成的文字
+          description: Session 清單
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/NarrativeResponse' }
-        '400': { $ref: '#/components/responses/InvalidGameId' }
-        '401':
-          description: AI 服務拒絕此 API 金鑰
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
-        '404': { $ref: '#/components/responses/GameNotFound' }
-        '503':
-          description: AI 尚未啟用或完成設定
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
-  /games/{gameId}/events/current:
-    parameters:
-      - $ref: '#/components/parameters/GameId'
-    get:
-      tags: [事件]
-      operationId: getCurrentEvent
-      summary: 取得目前待處理事件
-      responses:
-        '200':
-          description: 目前待處理事件；沒有待處理事件時回傳 null
-          content:
-            application/json:
-              schema:
-                allOf:
-                  - $ref: '#/components/schemas/SuccessEnvelope'
-                  - type: object
-                    properties:
-                      data:
-                        anyOf:
-                          - $ref: '#/components/schemas/Event'
-                          - type: 'null'
-        '400': { $ref: '#/components/responses/InvalidGameId' }
-        '404': { $ref: '#/components/responses/GameNotFound' }
-  /games/{gameId}/events/{eventId}/choices:
-    parameters:
-      - $ref: '#/components/parameters/GameId'
-      - name: eventId
-        in: path
-        required: true
-        description: 此遊戲中待處理事件的 UUID。
-        schema: { type: string, format: uuid }
+              schema: { $ref: '#/components/schemas/SuccessResponse' }
+  /delete-session:
     post:
-      tags: [事件]
-      operationId: chooseEventOption
-      summary: 選擇事件選項或提交自訂決定
-      description: 提供預設選項的 choiceId，或提供 3–280 字的 customDecision。兩種選擇都由 AI 在交易外參考目前狀態、選擇歷史與 RAG Context 產生 outcome 及六項核心效果；後端將每項效果限制在 ±10，取得 AI 結果後鎖定存檔並重新驗證版本，再於交易內保存。AI 未啟用時不會套用固定選項結果。處理事件不會推進日曆。
-      parameters:
-        - name: Idempotency-Key
-          in: header
-          required: false
-          description: 同一遊戲重試相同決策時重用此金鑰以回傳已保存結果。
-          schema: { type: string, maxLength: 128 }
+      tags: [Session]
+      operationId: deleteSession
+      summary: 刪除遊戲 session
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/ChooseEventRequest' }
-            examples:
-              predefined:
-                value: { choiceId: wait-for-shuttle }
-              custom:
-                value: { customDecision: "我先陪同學去服務台問清楚，再一起找另一條上山的路。" }
+            schema: { $ref: '#/components/schemas/SessionRequest' }
       responses:
         '200':
-          description: 已解決的事件與更新後的遊戲資料
+          description: Session 與關聯資料已刪除
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ChoiceResultResponse' }
-        '400':
-          description: 事件 ID 或選項 ID 無效，或資源不足
+              schema: { $ref: '#/components/schemas/SuccessResponse' }
+        '400': { $ref: '#/components/responses/InvalidSession' }
+        '404': { $ref: '#/components/responses/SessionNotFound' }
+  /generate-narrative:
+    post:
+      tags: [遊戲流程]
+      operationId: generateNarrative
+      summary: 生成 AI 校園旁白
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SessionRequest' }
+      responses:
+        '200':
+          description: AI 旁白與 RAG 檢索資訊
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
-        '404':
-          description: 找不到遊戲或事件
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
-        '409':
-          description: 事件已解決、AI 評估期間遊戲版本已改變，或遊戲已畢業
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
-        '502':
-          description: AI 回傳的自訂決定結果無法使用
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              schema: { $ref: '#/components/schemas/SuccessResponse' }
+        '400': { $ref: '#/components/responses/InvalidSession' }
+        '404': { $ref: '#/components/responses/SessionNotFound' }
         '503':
-          description: AI 尚未啟用或完成自訂決定所需的設定
+          description: AI 未啟用或尚未設定金鑰
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
 components:
-  parameters:
-    GameId:
-      name: gameId
-      in: path
-      required: true
-      description: 由 POST /games 回傳的 UUID
-      schema: { type: string, format: uuid }
-  responses:
-    InvalidGameId:
-      description: gameId 不是有效的 UUID
-      content:
-        application/json:
-          schema: { $ref: '#/components/schemas/ErrorResponse' }
-          example: { success: false, error: { code: INVALID_GAME_ID, message: 'gameId must be a UUID.' } }
-    GameNotFound:
-      description: UUID 格式正確，但找不到對應的遊戲存檔
-      content:
-        application/json:
-          schema: { $ref: '#/components/schemas/ErrorResponse' }
-          example: { success: false, error: { code: GAME_NOT_FOUND, message: 'Game not found' } }
-    ValidationError:
-      description: 請求本文驗證失敗
-      content:
-        application/json:
-          schema: { $ref: '#/components/schemas/ErrorResponse' }
-    ActionError:
-      description: 行動無效、目前不可執行或所需資源不足
-      content:
-        application/json:
-          schema: { $ref: '#/components/schemas/ErrorResponse' }
   schemas:
-    SuccessEnvelope:
+    SuccessResponse:
       type: object
       required: [success, data]
       properties:
@@ -461,232 +223,37 @@ components:
           properties:
             code: { type: string }
             message: { type: string }
-    CreateGameRequest:
+    SessionRequest:
       type: object
-      required: [playerName]
+      required: [session_id]
       properties:
-        playerName: { type: string, minLength: 1 }
-        department: { type: string, description: "預設為未選擇；major 是相容舊版的替代欄位。" }
-        major: { type: string, deprecated: true }
-        academicYear: { type: integer, minimum: 1, default: 1 }
-    Player:
-      type: object
-      required: [name, department, academicYear]
-      properties:
-        name: { type: string }
-        department: { type: string }
-        major: { type: string, deprecated: true }
-        academicYear: { type: integer, minimum: 1 }
-    GameState:
-      type: object
-      required: [money, energy, stress, happiness, academic, skills, social, experience, mainEventsCompleted, mainEventsTotal, advancedEventsCompleted, randomEventsCompleted, gameStatus, graduationResult, semester, week, day, period, location]
-      properties:
-        money: { type: integer, minimum: 0, maximum: 200, description: 抽象經濟資源點數，不是新台幣。 }
-        energy: { type: integer, minimum: 0, maximum: 100 }
-        stress: { type: integer, minimum: 0, maximum: 200 }
-        happiness: { type: integer, minimum: 0, maximum: 100 }
-        academic: { type: integer, minimum: 0, maximum: 200 }
-        skills: { type: integer, minimum: 0, maximum: 200 }
-        social: { type: integer, minimum: 0, maximum: 200 }
-        experience: { type: integer, minimum: 0, maximum: 200 }
-        credits: { type: integer }
-        mainEventsCompleted: { type: integer, minimum: 0, maximum: 20 }
-        mainEventsTotal: { type: integer, const: 20 }
-        advancedEventsCompleted: { type: integer, minimum: 0 }
-        randomEventsCompleted: { type: integer, minimum: 0 }
-        gameStatus: { type: string, enum: [in_progress, graduated] }
-        graduationResult: { anyOf: [{ $ref: '#/components/schemas/GraduationResult' }, { type: 'null' }] }
-        semester: { type: string, enum: [大一上, 大一下, 大二上, 大二下, 大三上, 大三下, 大四上, 大四下] }
-        week: { type: integer, minimum: 1, maximum: 18 }
-        day: { type: integer, minimum: 1, maximum: 7, description: "1 代表星期一，7 代表星期日。" }
-        period: { type: string, enum: [Morning, Afternoon, Evening, Night] }
-        location: { type: string }
-    Choice:
-      type: object
-      required: [id, label, description, available]
-      properties:
-        id: { type: string }
-        label: { type: string }
-        description: { type: string }
-        available: { type: boolean }
-    GraduationTitle:
-      type: object
-      required: [id, title]
-      properties:
-        id: { type: string }
-        title: { type: string }
-    GraduationResult:
-      type: object
-      required: [rating, score, completedAt, finalStats, titles, advancedEvents]
-      properties:
-        rating: { type: string }
-        score: { type: integer, minimum: 0, maximum: 200 }
-        completedAt: { type: string, format: date-time }
-        finalStats:
-          type: object
-          required: [academic, skills, social, stress, money, experience]
-          properties:
-            academic: { type: integer, minimum: 0, maximum: 200 }
-            skills: { type: integer, minimum: 0, maximum: 200 }
-            social: { type: integer, minimum: 0, maximum: 200 }
-            stress: { type: integer, minimum: 0, maximum: 200 }
-            money: { type: integer, minimum: 0, maximum: 200 }
-            experience: { type: integer, minimum: 0, maximum: 200 }
-        titles: { type: array, items: { $ref: '#/components/schemas/GraduationTitle' } }
-        advancedEvents: { type: array, items: { type: object, additionalProperties: true } }
-    Event:
-      type: object
-      required: [id, eventKey, type, title, description, category, status, choices, createdAt]
-      properties:
-        id: { type: string, format: uuid }
-        eventKey: { type: string }
-        type: { type: string, enum: [MAIN, ADVANCED, RANDOM] }
-        title: { type: string }
-        description: { type: string }
-        category: { type: string }
-        status: { type: string, enum: [pending, resolved] }
-        semesterNumber: { type: [integer, 'null'], minimum: 1, maximum: 8 }
-        eventIndex: { type: [integer, 'null'], minimum: 1, maximum: 3 }
-        choices: { type: array, items: { $ref: '#/components/schemas/Choice' } }
-        choiceId: { type: [string, 'null'] }
-        effects: { type: object, additionalProperties: true }
-        outcome: { type: [string, 'null'] }
-        statsBefore: { type: [object, 'null'], additionalProperties: { type: integer } }
-        statsAfter: { type: [object, 'null'], additionalProperties: { type: integer } }
-        unlockedAt: { type: [string, 'null'], format: date-time }
-        triggeredAt: { type: [string, 'null'], format: date-time }
-        successful: { type: [boolean, 'null'] }
-        actionId: { type: [string, 'null'] }
-        createdAt: { type: string, format: date-time }
-    Action:
-      type: object
-      required: [id, name, label, description, periods, availablePeriods, requirements, timeCost]
-      properties:
-        id: { type: string, enum: [attend-class, study, eat, join-club-activity, work-part-time, exercise, sleep, hang-out] }
-        name: { type: string }
-        label: { type: string }
-        description: { type: string }
-        periods: { type: array, items: { type: string } }
-        availablePeriods: { type: array, items: { type: string } }
-        requirements: { type: object, additionalProperties: { type: integer } }
-        timeCost: { type: integer, const: 1 }
-    ActionHistory:
-      type: object
-      properties:
-        id: { type: string, format: uuid }
-        actionId: { type: string }
-        actionName: { type: string }
-        periodBefore: { type: string }
-        periodAfter: { type: string }
-        stateBefore: { type: object, additionalProperties: true }
-        stateAfter: { type: object, additionalProperties: true }
-        effects: { type: object, additionalProperties: true }
-        createdAt: { type: string, format: date-time }
-    Game:
-      type: object
-      required: [gameId, version, player, state, currentEvent, pendingEvent, events, actionHistory, availableActions, createdAt]
-      properties:
-        gameId: { type: string, format: uuid }
-        version: { type: integer }
-        player: { $ref: '#/components/schemas/Player' }
-        state: { $ref: '#/components/schemas/GameState' }
-        currentEvent: { anyOf: [{ $ref: '#/components/schemas/Event' }, { type: 'null' }] }
-        pendingEvent: { anyOf: [{ $ref: '#/components/schemas/Event' }, { type: 'null' }] }
-        events: { type: array, items: { $ref: '#/components/schemas/Event' } }
-        actionHistory: { type: array, items: { $ref: '#/components/schemas/ActionHistory' } }
-        availableActions: { type: array, items: { $ref: '#/components/schemas/Action' } }
-        createdAt: { type: string, format: date-time }
-    GameSummary:
-      type: object
-      properties:
-        gameId: { type: string, format: uuid }
-        player: { $ref: '#/components/schemas/Player' }
-        state: { $ref: '#/components/schemas/GameState' }
-        version: { type: integer }
-        createdAt: { type: string, format: date-time }
-    GameResponse:
-      allOf:
-        - $ref: '#/components/schemas/SuccessEnvelope'
-        - type: object
-          properties:
-            data: { $ref: '#/components/schemas/Game' }
-    ExecuteActionRequest:
-      type: object
-      required: [actionId]
-      properties:
-        actionId: { type: string }
-    ChooseEventRequest:
-      type: object
-      additionalProperties: false
-      properties:
-        choiceId: { type: string, minLength: 1 }
-        customDecision: { type: string, minLength: 3, maxLength: 280 }
-      oneOf:
-        - required: [choiceId]
-        - required: [customDecision]
-    ActionResultResponse:
-      allOf:
-        - $ref: '#/components/schemas/SuccessEnvelope'
-        - type: object
-          properties:
-            data:
-              type: object
-              properties:
-                game: { $ref: '#/components/schemas/Game' }
-                action: { type: object, additionalProperties: true }
-                changes: { type: object, additionalProperties: true }
-                triggeredEvent: { anyOf: [{ $ref: '#/components/schemas/Event' }, { type: 'null' }] }
-    NarrativeResponse:
-      allOf:
-        - $ref: '#/components/schemas/SuccessEnvelope'
-        - type: object
-          properties:
-            data:
-              type: object
-              required: [text, mock, provider, model]
-              properties:
-                text: { type: string }
-                mock: { type: boolean, const: false }
-                provider: { type: string }
-                model: { type: string }
-                finishReason: { type: string }
-                usage: { anyOf: [{ type: object }, { type: 'null' }] }
-                ragChunks: { type: integer, minimum: 0 }
-    ChoiceResultResponse:
-      allOf:
-        - $ref: '#/components/schemas/SuccessEnvelope'
-        - type: object
-          properties:
-            data:
-              type: object
-              properties:
-                game: { $ref: '#/components/schemas/Game' }
-                choice: { type: object, properties: { id: { type: string }, label: { type: string }, description: { type: string } } }
-                changes: { type: object, additionalProperties: true }
-                event: { $ref: '#/components/schemas/Event' }
-                eventResolved: { type: boolean, const: true }
-                customDecision: { type: boolean, const: true, description: "僅 AI 評估自訂決定時才會出現。" }
-    HealthChecks:
-      type: object
-      required: [database, redis]
-      properties:
-        database: { type: boolean }
-        redis: { type: boolean }
+        session_id: { type: string, format: uuid }
     HealthResponse:
       type: object
       properties:
-        success: { type: boolean, const: true }
+        success: { type: boolean }
         data:
           type: object
           properties:
-            status: { type: string, const: ok }
-            checks: { $ref: '#/components/schemas/HealthChecks' }
-    DegradedHealthResponse:
-      type: object
-      properties:
-        success: { type: boolean, const: false }
-        data:
-          type: object
-          properties:
-            status: { type: string, const: degraded }
-            checks: { $ref: '#/components/schemas/HealthChecks' }
+            status: { type: string, enum: [ok, degraded] }
+            checks:
+              type: object
+              properties:
+                database: { type: boolean }
+                redis: { type: boolean }
+  responses:
+    ValidationError:
+      description: Request 欄位驗證失敗
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    InvalidSession:
+      description: session_id 格式無效
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    SessionNotFound:
+      description: 找不到 session
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }

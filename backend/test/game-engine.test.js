@@ -1,10 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ACTIONS } from '../src/config/actions.js';
 import { GAME_RULES } from '../src/config/gameRules.js';
 import { EVENT_DEFINITIONS } from '../src/config/eventDefinitions.js';
 import { ADVANCED_EVENTS } from '../src/config/advancedEvents.js';
-import { assertChoiceAvailable, applyEffects, availableActions, GameRuleError, initializeState, progressTime, validateAction } from '../src/game/gameEngine.js';
+import { assertChoiceAvailable, applyEffects, initializeState, progressTime } from '../src/game/gameEngine.js';
 import { planMainEvents } from '../src/game/progression.js';
 
 test('initial state matches the event-driven graduation rules', () => {
@@ -23,18 +22,6 @@ test('core stats clamp at 0–200 while legacy auxiliary stats retain their rang
   assert.throws(() => applyEffects({ ...state, money: 10 }, { money: -11 }), { code: 'INSUFFICIENT_MONEY' });
   assert.deepEqual(GAME_RULES.bounds.academic,[0,200]);
   assert.deepEqual(GAME_RULES.bounds.skills,[0,200]);
-});
-
-test('legacy Action helpers remain isolated and still enforce resource rules', () => {
-  const state = initializeState();
-  assert.equal(validateAction(state, 'attend-class').id, 'attend-class');
-  assert.throws(() => validateAction(state, 'sleep'), { code: 'ACTION_UNAVAILABLE' });
-  assert.throws(() => validateAction(state, 'attend-class', true), { code: 'EVENT_PENDING', status: 409 });
-  assert.throws(() => validateAction({ ...state, energy: 0 }, 'attend-class'), { code: 'INSUFFICIENT_ENERGY' });
-  assert.throws(() => validateAction({ ...state, money: 0 }, 'eat'), { code: 'INSUFFICIENT_MONEY' });
-  assert.ok(availableActions(state).some((action) => action.id === 'study'));
-  assert.deepEqual(availableActions(state, true), []);
-  assert.ok(ACTIONS.length >= 8);
 });
 
 test('retained narrative calendar helper advances date fields independently of main-event progress', () => {

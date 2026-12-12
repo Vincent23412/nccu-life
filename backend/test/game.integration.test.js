@@ -4,7 +4,6 @@ import { connectClients, pool, redis } from '../src/config/clients.js';
 import { runMigrations } from '../src/config/migrate.js';
 import { createGameService } from '../src/services/gameService.js';
 import { gameRepository } from '../src/repositories/gameRepository.js';
-import { GameRuleError } from '../src/game/gameEngine.js';
 
 const enabled = process.env.RUN_DB_TESTS === 'true';
 const createdIds = [];
@@ -86,5 +85,4 @@ test('the event loop completes twenty main events and persists graduation', { sk
   const persisted = await service.get(game.gameId);
   assert.equal(persisted.state.gameStatus, 'graduated');
   assert.equal(persisted.state.graduationResult.score, game.state.graduationResult.score);
-  await assert.rejects(service.act(game.gameId, 'study'), (error) => error instanceof GameRuleError && error.code === 'ACTION_SYSTEM_RETIRED' && error.status === 409);
 });

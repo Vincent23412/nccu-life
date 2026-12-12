@@ -77,7 +77,6 @@ function renderGame(game) {
   const customDecisionContent = pending
     ? `<form id="custom-decision-form" class="custom-decision"><label for="custom-decision-input">自己決定怎麼做</label><textarea id="custom-decision-input" name="customDecision" rows="3" minlength="3" maxlength="280" required placeholder="描述你想採取的做法，AI 會依事件與目前狀態判斷結果（3–280 字）"></textarea><button class="primary" type="submit" ${busy ? 'disabled' : ''}>提交自訂決定</button></form>`
     : '';
-  const historyItems = (game.actionHistory || []).slice(0, 8).map((item) => `<article class="history-item"><b>${esc(item.actionName)}</b><span>${esc(item.periodBefore)} → ${esc(item.periodAfter)}</span></article>`).join('');
   const eventItems = (game.events || []).filter((item) => item.status === 'resolved' || (!visibleResult && item.status === 'pending')).slice(0, 8).map((item) => `<article class="history-item"><b>${esc(item.title)}</b><span>${item.type === 'MAIN' ? `主線 ${item.eventIndex || ''}` : esc(item.type)} · ${item.status === 'pending' ? '待處理' : '已完成'}</span></article>`).join('');
 
   screen.innerHTML = `
@@ -91,7 +90,7 @@ function renderGame(game) {
     ${actionError ? `<p class="error action-error">${esc(actionError)}</p>` : ''}
     <div class="columns">
       <section class="panel"><h3>${visibleResult ? '回合已記錄' : pending ? '選擇如何回應' : game.state.gameStatus === 'graduated' ? '大學旅程完成' : '等待下一個事件'}</h3>${visibleResult ? '<p class="muted">這題的選擇和數值變化都已保存。按上方按鈕繼續。</p>' : pending ? `${choiceContent}${customDecisionContent}` : actionContent}</section>
-      <section class="panel"><div class="section-heading"><h3>最近發生</h3><button id="back-home" class="quiet" ${busy ? 'disabled' : ''}>存檔列表</button></div><div class="history">${eventItems || '<p class="muted">目前還沒有事件紀錄。</p>'}</div><h3 class="subheading">行動紀錄</h3><div class="history">${historyItems || '<p class="muted">今天還沒有執行行動。</p>'}</div></section>
+      <section class="panel"><div class="section-heading"><h3>最近發生</h3><button id="back-home" class="quiet" ${busy ? 'disabled' : ''}>存檔列表</button></div><div class="history">${eventItems || '<p class="muted">目前還沒有事件紀錄。</p>'}</div></section>
     </div>
     <p class="muted note">主線事件依四年八學期順序進行。進度與事件選擇已儲存於 PostgreSQL；進階／隨機事件不計入主線事件數。</p>`;
 
@@ -105,9 +104,6 @@ function renderGame(game) {
     renderGame(currentGame);
   };
   screen.querySelector('#continue-next')?.addEventListener('click', continueNext);
-  screen.querySelectorAll('[data-action]').forEach((button) => {
-    button.onclick = () => runAction(game.gameId, button.dataset.action);
-  });
   screen.querySelectorAll('[data-choice]').forEach((button) => {
     button.onclick = () => chooseEvent(game.gameId, pending.id, button.dataset.choice);
   });
@@ -163,22 +159,6 @@ function renderBusyState(message) {
   active.className = 'muted loading-message';
   active.textContent = message;
   screen.prepend(active);
-}
-
-async function runAction(gameId, actionId) {
-  let updatedGame = null;
-  await withBusy(async () => {
-    const idempotencyKey = crypto.randomUUID();
-    const result = await api.act(gameId, actionId, idempotencyKey);
-    latestChanges = result.changes;
-    updatedGame = result.game;
-  });
-  if (!updatedGame) {
-    const message = actionError;
-    try { updatedGame = await api.getGame(gameId); } catch {}
-    actionError = message;
-  }
-  if (updatedGame) renderGame(updatedGame);
 }
 
 async function chooseEvent(gameId, eventId, choiceId) {

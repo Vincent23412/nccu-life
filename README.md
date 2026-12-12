@@ -100,9 +100,9 @@ docker compose exec backend npm run seed:embeddings
 
 ## API 與 AI 旁白
 
-端點、請求格式、回應範例與錯誤碼請參考 [API 文件](docs/api.md)及 [OpenAPI 規格](docs/openapi.yaml)。遊戲建立、行動與事件選擇會保存到 PostgreSQL。行動 API 可使用 `Idempotency-Key` 避免重試時重複執行。目前沒有實作使用者驗證。
+端點、請求格式、回應範例與錯誤碼請參考 [API 文件](docs/api.md)及 [OpenAPI 規格](docs/openapi.yaml)。遊戲狀態與事件選擇會保存到 PostgreSQL；結算支援 `Idempotency-Key`，避免重試時重複套用效果。目前沒有實作使用者驗證。
 
-主線以固定 20 個 `MAIN` 事件回合推進；額外 `ADVANCED`／`RANDOM` 事件不計入主線。完成主線後自動保存畢業評級與稱號。舊 Action API 保留相容路徑但不再推進遊戲。AI 旁白呼叫 `POST /api/games/{gameId}/narrative`；所有事件選擇（預設選項與自訂決策）都由 AI 依當下狀態產生結果及數值變化。
+遊戲 API 全面使用 `session_id`：`/generate-background` 建立存檔，`/generate-story` 讀取目前事件，`/resolve-event` 以 AI 結算每次選擇，`/generate-result` 取得畢業結局。存檔列表、刪除及 AI 旁白也提供 session 風格端點。每局 20 個 `MAIN` 事件依八學期分配進行，額外 `ADVANCED`／`RANDOM` 事件不計入主線。
 
 執行遊戲規則測試：
 

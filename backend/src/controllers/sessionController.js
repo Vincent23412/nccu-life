@@ -1,5 +1,7 @@
 import { GAME_RULES } from '../config/gameRules.js';
+import { aiService } from '../services/aiService.js';
 import { gameService } from '../services/gameService.js';
+import { ragService } from '../services/ragService.js';
 
 const success = (res, data, status = 200) => res.status(status).json({ success: true, data });
 const failure = (res, status, code, message) => res.status(status).json({ success: false, error: { code, message } });
@@ -40,6 +42,31 @@ function eventPayload(event) {
   };
 }
 
+function eventHistoryPayload(event) {
+  return {
+    ...eventPayload(event),
+    event_key: event.eventKey,
+    effects: event.effects,
+    stats_before: event.statsBefore,
+    stats_after: event.statsAfter,
+    successful: event.successful
+  };
+}
+
+function sessionSnapshot(game) {
+  return {
+    session_id: game.gameId,
+    version: game.version,
+    player_identity: { name: game.player.name, department: game.player.department, academic_year: game.player.academicYear },
+    player_state: game.state,
+    event_history: game.events.map(eventHistoryPayload),
+    game_status: game.state.gameStatus,
+    graduation_result: game.state.graduationResult,
+    game_progress: progressFor(game.state, game.pendingEvent),
+    created_at: game.createdAt
+  };
+}
+
 export const sessionController = {
   generateBackground: wrap(async (req, res) => {
     const body = isObject(req.body) ? req.body : {};
@@ -67,16 +94,34 @@ export const sessionController = {
     if (!isUuid(sessionId)) return failure(res, 400, 'INVALID_SESSION_ID', 'session_id must be a UUID');
     const game = await gameService.get(sessionId);
     if (!game) return failure(res, 404, 'SESSION_NOT_FOUND', 'Game session not found');
-    if (!game.pendingEvent) return success(res, {
-      should_generate_result: game.state.gameStatus === 'graduated',
-      game_progress: progressFor(game.state),
-      event: null
-    });
+    const snapshot = sessionSnapshot(game);
+    if (!game.pendingEvent) return success(res, { ...snapshot, should_generate_result: game.state.gameStatus === 'graduated', event: null });
     return success(res, {
+      ...snapshot,
       ...eventPayload(game.pendingEvent),
       should_generate_result: false,
       game_progress: progressFor(game.state, game.pendingEvent)
     });
+  }),
+
+  listSessions: wrap(async (_req, res) => {
+    const sessions = await gameService.list();
+    return success(res, { sessions: sessions.map((game) => ({
+      session_id: game.gameId,
+      player_identity: { name: game.player.name, department: game.player.department, academic_year: game.player.academicYear },
+      player_state: game.state,
+      game_progress: progressFor(game.state),
+      game_status: game.state.gameStatus,
+      created_at: game.createdAt
+    })) });
+  }),
+
+  deleteSession: wrap(async (req, res) => {
+    const body = isObject(req.body) ? req.body : {};
+    const sessionId = body.session_id ?? body.sessionId;
+    if (!isUuid(sessionId)) return failure(res, 400, 'INVALID_SESSION_ID', 'session_id must be a UUID');
+    const deleted = await gameService.delete(sessionId);
+    return deleted ? success(res, { deleted: true }) : failure(res, 404, 'SESSION_NOT_FOUND', 'Game session not found');
   }),
 
   resolveEvent: wrap(async (req, res) => {
@@ -139,5 +184,26 @@ export const sessionController = {
       image: null,
       graduation
     });
+  }),
+
+  generateNarrative: wrap(async (req, res) => {
+    const body = isObject(req.body) ? req.body : {};
+    const sessionId = body.session_id ?? body.sessionId;
+    if (!isUuid(sessionId)) return failure(res, 400, 'INVALID_SESSION_ID', 'session_id must be a UUID');
+    const game = await gameService.get(sessionId);
+    if (!game) return failure(res, 404, 'SESSION_NOT_FOUND', 'Game session not found');
+    const query = `政大校園生活。玩家目前${game.state.semester}第${game.state.week}週${game.state.period}，目前位置是${game.state.location}。`;
+    let retrievedContext = [];
+    try { retrievedContext = await ragService.retrieve(query, 5); }
+    catch (error) { console.warn('Narrative RAG retrieval failed; continuing without retrieved context:', error.code || error.message); }
+    const result = await aiService.generateStory({
+      playerState: game.state,
+      gameTime: { semester: game.state.semester, week: game.state.week, day: game.state.day, period: game.state.period },
+      location: game.state.location,
+      action: game.events.find((event) => event.status === 'resolved')?.outcome || '校園生活',
+      retrievedContext,
+      rules: '只生成敘事，不得改動遊戲數值或虛構具體校務規定。'
+    });
+    return success(res, { ...result, ragChunks: retrievedContext.length });
   })
 };

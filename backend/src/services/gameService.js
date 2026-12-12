@@ -1,11 +1,10 @@
-import { ACTIONS } from '../config/actions.js';
 import { EVENT_DEFINITIONS } from '../config/eventDefinitions.js';
 import { ADVANCED_EVENTS } from '../config/advancedEvents.js';
 import { GAME_RULES } from '../config/gameRules.js';
 import { gameRepository } from '../repositories/gameRepository.js';
 import { aiService } from './aiService.js';
 import { ragService } from './ragService.js';
-import { applyEffects, calculateChanges, assertChoiceAvailable, GameRuleError, initializeState, serializeEvent } from '../game/gameEngine.js';
+import { applyEffects, calculateChanges, assertChoiceAvailable, GameRuleError, serializeEvent } from '../game/gameEngine.js';
 import { evaluateGraduation, normalizeLegacyEvent, SEMESTER_NAMES, semesterName } from '../game/progression.js';
 
 const STAT_KEYS = GAME_RULES.coreStats;
@@ -39,8 +38,7 @@ function serializeGame(game) {
     gameId: game.gameId, version: game.version, player: game.player, state: game.state,
     currentEvent: game.currentEvent ? serializeEvent(game.currentEvent, game.state) : null,
     pendingEvent: game.pendingEvent ? serializeEvent(game.pendingEvent, game.state) : null,
-    events, actionHistory: game.actionHistory,
-    availableActions: [], createdAt: game.createdAt
+    events, createdAt: game.createdAt
   };
 }
 
@@ -209,24 +207,9 @@ export function createGameService({ repository = gameRepository, random = Math.r
     async list() { return repository.list(); },
     async get(gameId) { return serializeGame(await (repository.ensureMainPlan ? repository.ensureMainPlan(gameId, random) : repository.get(gameId))); },
     async delete(gameId) { return repository.delete(gameId); },
-    async actions(gameId) { const game = await repository.get(gameId); return game ? [] : null; },
-    async act(gameId) {
-      const game = await (repository.ensureMainPlan ? repository.ensureMainPlan(gameId, random) : repository.get(gameId));
-      if (!game) return null;
-      throw new GameRuleError('ACTION_SYSTEM_RETIRED', 'Main progression is event-driven. Resolve the current event instead of submitting an action.', 409);
-    },
     async choose(gameId, eventId, choiceId, requestId) { return resolveChoice({ gameId, eventId, choiceId, requestId }); },
-    async chooseCustom(gameId, eventId, customDecision, requestId) { return resolveChoice({ gameId, eventId, customDecision, requestId }); },
-    async events(gameId) {
-      const game = await (repository.ensureMainPlan ? repository.ensureMainPlan(gameId, random) : repository.get(gameId));
-      return game ? game.events.filter((event) => event.status !== 'locked' && event.status !== 'scheduled').map((event) => serializeEvent(event, game.state)) : null;
-    },
-    async currentEvent(gameId) {
-      const game = await (repository.ensureMainPlan ? repository.ensureMainPlan(gameId, random) : repository.get(gameId));
-      return game ? (game.pendingEvent ? serializeEvent(game.pendingEvent, game.state) : null) : undefined;
-    }
+    async chooseCustom(gameId, eventId, customDecision, requestId) { return resolveChoice({ gameId, eventId, customDecision, requestId }); }
   };
 }
 
 export const gameService = createGameService();
-export { initializeState, ACTIONS };

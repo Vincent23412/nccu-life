@@ -22,47 +22,74 @@ export const api = {
     return api.getGame(background.session_id);
   },
   getGame: async (id) => {
-    const game = await request(`/games/${encodeURIComponent(id)}`);
     const story = await request('/generate-story', { method: 'POST', body: JSON.stringify({ session_id: id }) });
-    const pendingEvent = story.event_id ? {
-      ...(game.pendingEvent || {}),
-      id: story.event_id,
-      eventKey: game.pendingEvent?.eventKey,
-      type: story.event_type,
-      category: story.category,
-      status: story.status || 'pending',
-      semesterNumber: story.semester_number,
-      eventIndex: story.event_index,
-      title: story.title,
-      description: story.event_description,
-      outcome: story.outcome,
-      choiceId: story.choice_id,
-      choices: (story.options || []).map((option) => ({ id: option.option_id, label: option.label || option.description, description: option.description, available: option.available !== false }))
-    } : null;
+    const pendingEvent = story.event_id ? adaptEvent(story) : null;
+    const graduationResult = story.graduation_result;
 
     if (!pendingEvent && story.should_generate_result) {
       const graduation = await request('/generate-result', { method: 'POST', body: JSON.stringify({ session_id: id }) });
-      game.state.graduationResult = graduation.graduation || {
-        rating: graduation.ending_type,
-        score: graduation.final_scores?.score,
-        titles: graduation.achievements || [],
-        finalStats: graduation.final_scores
-      };
+      story.player_state.graduationResult = graduation.graduation;
     }
-    return { ...game, currentEvent: pendingEvent, pendingEvent };
+    return {
+      gameId: story.session_id,
+      version: story.version,
+      player: {
+        name: story.player_identity.name,
+        department: story.player_identity.department,
+        major: story.player_identity.department,
+        academicYear: story.player_identity.academic_year
+      },
+      state: { ...story.player_state, graduationResult: story.player_state.graduationResult || graduationResult },
+      currentEvent: pendingEvent,
+      pendingEvent,
+      events: (story.event_history || []).map(adaptEvent),
+      createdAt: story.created_at
+    };
   },
-  listGames: () => request('/games'),
-  deleteGame: (id) => request(`/games/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-  getActions: (id) => request(`/games/${encodeURIComponent(id)}/actions`),
-  act: (id, actionId, idempotencyKey) => request(`/games/${encodeURIComponent(id)}/actions`, {
-    method: 'POST', headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}, body: JSON.stringify({ actionId })
-  }),
+  listGames: async () => {
+    const { sessions } = await request('/list-sessions', { method: 'POST', body: JSON.stringify({}) });
+    return sessions.map((session) => ({
+      gameId: session.session_id,
+      player: {
+        name: session.player_identity.name,
+        department: session.player_identity.department,
+        academicYear: session.player_identity.academic_year
+      },
+      state: session.player_state,
+      createdAt: session.created_at
+    }));
+  },
+  deleteGame: (id) => request('/delete-session', { method: 'POST', body: JSON.stringify({ session_id: id }) }),
   choose: (id, eventId, choiceId, idempotencyKey = crypto.randomUUID()) => resolveSessionEvent(id, eventId, choiceId, idempotencyKey),
   chooseCustom: (id, eventId, customDecision, idempotencyKey = crypto.randomUUID()) => resolveSessionEvent(id, eventId, customDecision, idempotencyKey),
-  generateNarrative: (id) => request(`/games/${encodeURIComponent(id)}/narrative`, { method: 'POST', body: JSON.stringify({}) }),
-  getEvents: (id) => request(`/games/${encodeURIComponent(id)}/events`),
-  getCurrentEvent: (id) => request(`/games/${encodeURIComponent(id)}/events/current`)
+  generateNarrative: (id) => request('/generate-narrative', { method: 'POST', body: JSON.stringify({ session_id: id }) })
 };
+
+function adaptEvent(event) {
+  return {
+    id: event.event_id,
+    eventKey: event.event_key,
+    type: event.event_type,
+    category: event.category,
+    status: event.status,
+    semesterNumber: event.semester_number,
+    eventIndex: event.event_index,
+    title: event.title,
+    description: event.event_description,
+    choices: (event.options || []).map((option) => ({
+      id: option.option_id,
+      label: option.label || option.description,
+      description: option.description,
+      available: option.available !== false
+    })),
+    choiceId: event.choice_id,
+    effects: event.effects || {},
+    outcome: event.outcome,
+    statsBefore: event.stats_before,
+    statsAfter: event.stats_after,
+    successful: event.successful
+  };
+}
 
 async function resolveSessionEvent(id, eventId, selectedOption, idempotencyKey) {
   const result = await request('/resolve-event', {

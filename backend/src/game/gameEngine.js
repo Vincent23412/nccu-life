@@ -1,4 +1,3 @@
-import { ACTIONS } from '../config/actions.js';
 import { EVENT_DEFINITIONS } from '../config/eventDefinitions.js';
 import { GAME_RULES } from '../config/gameRules.js';
 
@@ -28,24 +27,6 @@ function requirementFailure(state, requirements = {}) {
 export function assertChoiceAvailable(state, choice) {
   const failure = requirementFailure(state, choice.requirements);
   if (failure) throw new GameRuleError(failure.code, failure.message);
-}
-
-export function availableActions(state, hasPendingEvent = false) {
-  if (hasPendingEvent) return [];
-  return ACTIONS.filter((action) => action.periods.includes(state.period) && !requirementFailure(state, action.requirements))
-    .map(({ effects, location, ...action }) => ({ ...action, availablePeriods: [...action.periods], requirements: { ...action.requirements } }));
-}
-
-export function validateAction(state, actionId, hasPendingEvent = false) {
-  if (hasPendingEvent) throw new GameRuleError('EVENT_PENDING', 'Resolve the pending event before taking another action.', 409);
-  const action = ACTIONS.find((item) => item.id === actionId);
-  if (!action) throw new GameRuleError('INVALID_ACTION', 'Unknown actionId.');
-  if (!action.periods.includes(state.period)) {
-    throw new GameRuleError('ACTION_UNAVAILABLE', `This action is not available during ${state.period}.`);
-  }
-  const failure = requirementFailure(state, action.requirements);
-  if (failure) throw new GameRuleError(failure.code, failure.message);
-  return action;
 }
 
 export function applyEffects(state, effects = {}) {
