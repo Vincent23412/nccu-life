@@ -1,4 +1,12 @@
 import { Router } from 'express';
 import games from './gameRoutes.js';
 import { healthController } from '../controllers/healthController.js';
-const router=Router(); router.get('/health',healthController); router.use('/games',games); export default router;
+import { sessionController } from '../controllers/sessionController.js';
+const router=Router();
+router.get('/health',healthController);
+router.post('/generate-background',sessionController.generateBackground);
+router.post('/generate-story',sessionController.generateStory);
+router.post('/resolve-event',sessionController.resolveEvent);
+router.post('/generate-result',sessionController.generateResult);
+router.use('/games',games);
+export default router;

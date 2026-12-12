@@ -2,24 +2,30 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ACTIONS } from '../src/config/actions.js';
 import { GAME_RULES } from '../src/config/gameRules.js';
-import { assertChoiceAvailable, applyEffects, availableActions, GameRuleError, initializeState, progressTime, selectTriggeredEvent, validateAction } from '../src/game/gameEngine.js';
+import { EVENT_DEFINITIONS } from '../src/config/eventDefinitions.js';
+import { ADVANCED_EVENTS } from '../src/config/advancedEvents.js';
+import { assertChoiceAvailable, applyEffects, availableActions, GameRuleError, initializeState, progressTime, validateAction } from '../src/game/gameEngine.js';
+import { planMainEvents } from '../src/game/progression.js';
 
-test('initial state matches the Phase 2 starting rules', () => {
+test('initial state matches the event-driven graduation rules', () => {
   assert.deepEqual(initializeState(), {
-    money: 10000, energy: 100, stress: 20, happiness: 70, academic: 50, social: 30, credits: 0,
-    semester: '第一學期', week: 1, day: 1, period: 'Morning', location: '指南宮校門'
+    money: 100, energy: 100, stress: 25, happiness: 70, academic: 50, skills: 35, social: 30, experience: 0, credits: 0,
+    mainEventsCompleted: 0, mainEventsTotal: 20, advancedEventsCompleted: 0, randomEventsCompleted: 0,
+    gameStatus: 'in_progress', graduationResult: null, semester: '大一上', week: 1, day: 1,
+    period: 'Morning', location: '指南宮校門'
   });
 });
 
-test('stat effects clamp bounded attributes and never allow negative money', () => {
+test('core stats clamp at 0–200 while legacy auxiliary stats retain their ranges', () => {
   const state = initializeState();
-  const capped = applyEffects(state, { energy: 40, stress: -50, happiness: 80, academic: 70, social: 90 });
-  assert.deepEqual([capped.energy,capped.stress,capped.happiness,capped.academic,capped.social],[100,0,100,100,100]);
+  const capped = applyEffects(state, { energy: 40, stress: 250, happiness: 80, academic: 170, skills: 250, social: 190, experience: 250 });
+  assert.deepEqual([capped.energy,capped.stress,capped.happiness,capped.academic,capped.skills,capped.social,capped.experience],[100,200,100,200,200,200,200]);
   assert.throws(() => applyEffects({ ...state, money: 10 }, { money: -11 }), { code: 'INSUFFICIENT_MONEY' });
-  assert.deepEqual(GAME_RULES.bounds.energy,[0,100]);
+  assert.deepEqual(GAME_RULES.bounds.academic,[0,200]);
+  assert.deepEqual(GAME_RULES.bounds.skills,[0,200]);
 });
 
-test('actions enforce time and resource requirements and pending-event lock', () => {
+test('legacy Action helpers remain isolated and still enforce resource rules', () => {
   const state = initializeState();
   assert.equal(validateAction(state, 'attend-class').id, 'attend-class');
   assert.throws(() => validateAction(state, 'sleep'), { code: 'ACTION_UNAVAILABLE' });
@@ -31,55 +37,41 @@ test('actions enforce time and resource requirements and pending-event lock', ()
   assert.ok(ACTIONS.length >= 8);
 });
 
-test('time progression advances periods, weekdays, weeks, semesters and academic years', () => {
+test('retained narrative calendar helper advances date fields independently of main-event progress', () => {
   let current = progressTime(initializeState(), 1);
   assert.equal(current.state.period, 'Afternoon');
   current = progressTime({ ...current.state, period: 'Night', day: 1 }, 1);
   assert.deepEqual([current.state.day,current.state.week,current.state.period],[2,1,'Morning']);
   current = progressTime({ ...current.state, period: 'Night', day: 7, week: 1 }, 1);
   assert.deepEqual([current.state.day,current.state.week],[1,2]);
-  current = progressTime({ ...current.state, period: 'Night', day: 7, week: 18, semester: '第一學期' }, 1);
-  assert.deepEqual([current.state.semester,current.state.week,current.academicYear],['第二學期',1,1]);
-  current = progressTime({ ...current.state, period: 'Night', day: 7, week: 18, semester: '第二學期' }, 1);
-  assert.deepEqual([current.state.semester,current.state.week,current.academicYear],['第一學期',1,2]);
 });
 
-test('event triggering is deterministic with injected random and honors once-per-game cooldown', async () => {
-  const context = { action: ACTIONS.find((item) => item.id === 'attend-class'), beforeState: initializeState(), state: initializeState() };
-  const event = selectTriggeredEvent(context, { random: () => 0 });
-  assert.equal(event.id, 'rainy-morning');
-  const { EVENT_DEFINITIONS } = await import('../src/config/eventDefinitions.js');
-  const allEventsUsed = new Set(EVENT_DEFINITIONS.map((item) => item.id));
-  assert.equal(selectTriggeredEvent(context, { random: () => 0, previouslyTriggered: allEventsUsed }), null);
+test('each game receives exactly twenty unique main events in the configured semester distribution', () => {
+  const plan = planMainEvents(EVENT_DEFINITIONS, () => 0);
+  assert.equal(plan.length, 20);
+  assert.equal(new Set(plan.map((event) => event.id)).size, 20);
+  assert.deepEqual(GAME_RULES.semesterMainEventCounts, [3,2,3,2,3,2,3,2]);
+  for (let semester = 1; semester <= 8; semester += 1) {
+    assert.equal(plan.filter((event) => event.semesterNumber === semester).length, GAME_RULES.semesterMainEventCounts[semester - 1]);
+  }
+  assert.deepEqual(plan.filter((event) => event.type !== 'MAIN'), []);
 });
 
-test('special events take priority over the main event pool when exceptional conditions match', () => {
-  const state = { ...initializeState(), energy: 10, stress: 75 };
-  const context = { action: ACTIONS.find((item) => item.id === 'attend-class'), beforeState: initializeState(), state };
-  assert.equal(selectTriggeredEvent(context, { random: () => 0 }).id, 'energy-crash');
+test('event content is typed and keeps additional events outside the twenty-main-event plan', () => {
+  const main = EVENT_DEFINITIONS.filter((event) => event.type === 'MAIN');
+  const random = EVENT_DEFINITIONS.filter((event) => event.type === 'RANDOM');
+  assert.equal(main.length, 20);
+  assert.ok(random.length >= 1);
+  assert.ok(ADVANCED_EVENTS.some((event) => event.id === 'advanced-general-convener'));
+  assert.ok(ADVANCED_EVENTS.some((event) => event.id === 'advanced-double-major'));
+  assert.ok([...EVENT_DEFINITIONS, ...ADVANCED_EVENTS].every((event) =>
+    event.eligibleSemesters?.length && event.choices.length >= 2 && event.choices.length <= 4
+    && event.choices.every((choice) => choice.id && choice.description && choice.effects && choice.outcome && Array.isArray(choice.flags))
+  ));
 });
 
-test('supplementary random events are separate and can appear when no main event triggers', async () => {
-  const { EVENT_DEFINITIONS } = await import('../src/config/eventDefinitions.js');
-  const mainEvents = EVENT_DEFINITIONS.filter((item) => item.kind !== 'special' && item.kind !== 'random');
-  const mainEventsUsed = new Set(mainEvents.map((item) => item.id));
-  const context = { action: ACTIONS.find((item) => item.id === 'exercise'), beforeState: initializeState(), state: initializeState() };
-  assert.equal(selectTriggeredEvent(context, { random: () => 0, previouslyTriggered: mainEventsUsed }).kind, 'random');
-});
-
-test('choice requirements reject unaffordable options', () => {
-  const state = { ...initializeState(), money: 20 };
-  assert.throws(() => assertChoiceAvailable(state, { requirements: { minMoney: 80 } }), { code: 'INSUFFICIENT_MONEY' });
+test('choice requirements reject options when resources are insufficient', () => {
+  const state = { ...initializeState(), money: 0 };
+  assert.throws(() => assertChoiceAvailable(state, { requirements: { minMoney: 1 } }), { code: 'INSUFFICIENT_MONEY' });
   assert.doesNotThrow(() => assertChoiceAvailable(state, { requirements: {} }));
-});
-
-test('game rules define exactly twenty main events and keep special events separate', async () => {
-  const { EVENT_DEFINITIONS } = await import('../src/config/eventDefinitions.js');
-  const mainEvents = EVENT_DEFINITIONS.filter((event) => event.kind !== 'special' && event.kind !== 'random');
-  const specialEvents = EVENT_DEFINITIONS.filter((event) => event.kind === 'special');
-  const randomEvents = EVENT_DEFINITIONS.filter((event) => event.kind === 'random');
-  assert.equal(mainEvents.length, 20);
-  assert.ok(specialEvents.length >= 1);
-  assert.ok(randomEvents.length >= 1);
-  assert.ok(EVENT_DEFINITIONS.every((event) => event.choices.length >= 2 && event.choices.length <= 4));
 });

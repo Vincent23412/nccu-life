@@ -28,6 +28,121 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/DegradedHealthResponse' }
+  /generate-background:
+    post:
+      tags: [遊戲]
+      operationId: generateBackground
+      summary: 建立遊戲 session 與角色背景
+      description: 建立既有遊戲存檔並以其 UUID 作為 session_id；主線事件計畫會同步抽選並保存。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [player_name]
+              properties:
+                player_name: { type: string, minLength: 1 }
+                department: { type: string, default: 未選擇 }
+                academic_year: { type: integer, minimum: 1, maximum: 4, default: 1 }
+            example: { player_name: 小明, department: 政治系, academic_year: 1 }
+      responses:
+        '201':
+          description: Session 已建立
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SuccessEnvelope' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+  /generate-story:
+    post:
+      tags: [事件]
+      operationId: generateStory
+      summary: 取得 session 目前待處理事件
+      description: 回傳已持久化的目前事件；重複呼叫不會重新抽選。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [session_id]
+              properties:
+                session_id: { type: string, format: uuid }
+      responses:
+        '200':
+          description: 目前事件，或沒有待處理事件時的結束狀態
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SuccessEnvelope' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '404': { $ref: '#/components/responses/GameNotFound' }
+  /resolve-event:
+    post:
+      tags: [事件]
+      operationId: resolveSessionEvent
+      summary: 結算 session 目前事件的選擇
+      description: 固定選項與自訂文字都會交由 AI 產生事件結果與六項數值效果；固定選項只描述玩家行動方向，不套用預設效果。
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          schema: { type: string, maxLength: 128 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [session_id, event, selected_option]
+              properties:
+                session_id: { type: string, format: uuid }
+                event:
+                  type: object
+                  required: [event_id]
+                  properties:
+                    event_id: { type: string, format: uuid }
+                selected_option: { type: string, minLength: 1 }
+            example: { session_id: '00000000-0000-4000-8000-000000000000', event: { event_id: '00000000-0000-4000-8000-000000000001' }, selected_option: wait-for-shuttle }
+      responses:
+        '200':
+          description: 選擇已保存，並回傳結果與更新後狀態
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SuccessEnvelope' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '404': { $ref: '#/components/responses/GameNotFound' }
+        '409':
+          description: 指定事件不是目前待處理事件，或遊戲狀態已改變
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+  /generate-result:
+    post:
+      tags: [遊戲]
+      operationId: generateResult
+      summary: 取得已保存的畢業結局
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [session_id]
+              properties:
+                session_id: { type: string, format: uuid }
+      responses:
+        '200':
+          description: 畢業結算資料
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SuccessEnvelope' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '404': { $ref: '#/components/responses/GameNotFound' }
+        '409':
+          description: 遊戲尚未畢業
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
   /games:
     post:
       tags: [遊戲]
@@ -249,7 +364,7 @@ paths:
       tags: [事件]
       operationId: chooseEventOption
       summary: 選擇事件選項或提交自訂決定
-      description: 提供預設選項的 choiceId，或提供 3–280 字的 customDecision。AI 在交易外參考目前狀態、選擇歷史與 RAG Context 產生 outcome 及六項核心效果；後端將每項效果限制在 ±10，取得 AI 結果後鎖定存檔並重新驗證版本，再於交易內保存。處理事件不會推進日曆。
+      description: 提供預設選項的 choiceId，或提供 3–280 字的 customDecision。兩種選擇都由 AI 在交易外參考目前狀態、選擇歷史與 RAG Context 產生 outcome 及六項核心效果；後端將每項效果限制在 ±10，取得 AI 結果後鎖定存檔並重新驗證版本，再於交易內保存。AI 未啟用時不會套用固定選項結果。處理事件不會推進日曆。
       parameters:
         - name: Idempotency-Key
           in: header

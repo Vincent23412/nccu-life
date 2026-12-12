@@ -108,25 +108,27 @@ export function createGameService({ repository = gameRepository, random = Math.r
       const replay = await repository.getEventResultByRequestId(gameId, requestId);
       if (replay) return replay;
     }
-    let aiResult = null;
-    let snapshot = null;
-    if (customDecision) {
-      snapshot = await repository.get(gameId);
-      if (!snapshot) return null;
-      const snapEvent = snapshot.events.find((item) => item.id === eventId);
-      if (!snapEvent) throw new GameRuleError('EVENT_NOT_FOUND', 'Event not found.', 404);
-      if (snapEvent.status !== 'pending') throw new GameRuleError('EVENT_ALREADY_RESOLVED', 'This event has already been resolved.', 409);
-      const query = `${snapEvent.title} ${snapEvent.description} ${customDecision}`;
-      let retrievedContext = [];
-      try { retrievedContext = await rag.retrieve(query, 5); }
-      catch (error) { console.warn('Custom-decision RAG retrieval failed:', error.code || error.message); }
-      aiResult = await ai.evaluateCustomDecision({
-        playerState: snapshot.state,
-        history: snapshot.events.filter((event) => event.status === 'resolved').slice(0, 10).map((event) => ({ type: event.type, eventKey: event.eventKey, choiceId: event.choiceId, outcome: event.outcome })),
-        event: { title: snapEvent.title, description: snapEvent.description, category: snapEvent.category, type: snapEvent.type, choices: snapEvent.choices.map(({ id, label, description }) => ({ id, label, description })) },
-        customDecision, retrievedContext
-      });
-    }
+    const snapshot = await repository.get(gameId);
+    if (!snapshot) return null;
+    const snapEvent = snapshot.events.find((item) => item.id === eventId);
+    if (!snapEvent) throw new GameRuleError('EVENT_NOT_FOUND', 'Event not found.', 404);
+    if (snapEvent.status !== 'pending') throw new GameRuleError('EVENT_ALREADY_RESOLVED', 'This event has already been resolved.', 409);
+    const snapChoices = parsed(snapEvent.choices) || [];
+    const selectedChoice = customDecision ? null : snapChoices.find((item) => item.id === choiceId);
+    if (!customDecision && !selectedChoice) throw new GameRuleError('INVALID_CHOICE', 'Unknown choiceId.');
+    if (selectedChoice) assertChoiceAvailable(snapshot.state, selectedChoice);
+    const playerDecision = customDecision || `選擇「${selectedChoice.label}」：${selectedChoice.description}`;
+    const query = `${snapEvent.title} ${snapEvent.description} ${playerDecision}`;
+    let retrievedContext = [];
+    try { retrievedContext = await rag.retrieve(query, 5); }
+    catch (error) { console.warn('Decision RAG retrieval failed:', error.code || error.message); }
+    const aiResult = await ai.evaluateEventDecision({
+      playerState: snapshot.state,
+      history: snapshot.events.filter((event) => event.status === 'resolved').slice(0, 10).map((event) => ({ type: event.type, eventKey: event.eventKey, choiceId: event.choiceId, outcome: event.outcome })),
+      event: { title: snapEvent.title, description: snapEvent.description, category: snapEvent.category, type: snapEvent.type, choices: snapChoices.map(({ id, label, description }) => ({ id, label, description })) },
+      decision: playerDecision,
+      retrievedContext
+    });
 
     return repository.withTransaction(async (client) => {
       if (!await repository.lockGame(client, gameId)) return null;
@@ -146,24 +148,24 @@ export function createGameService({ repository = gameRepository, random = Math.r
       let effects;
       let outcome;
       let storedChoices;
+      const ranges = Object.fromEntries(STAT_KEYS.map((key) => [key, [-10, 10]]));
+      effects = Object.fromEntries(STAT_KEYS.map((key) => {
+        const value = Number(aiResult.effects?.[key]);
+        if (!Number.isInteger(value)) throw new GameRuleError('AI_INVALID_RESPONSE', `AI returned an invalid ${key} effect.`, 502);
+        return [key, Math.max(ranges[key][0], Math.min(ranges[key][1], value))];
+      }));
+      if (typeof aiResult.outcome !== 'string' || !aiResult.outcome.trim()) throw new GameRuleError('AI_INVALID_RESPONSE', 'AI returned no outcome.', 502);
+      outcome = aiResult.outcome.trim();
+      effects.money = Math.max(-numeric(snapshot.state.money), effects.money);
       if (customDecision) {
-        const ranges = Object.fromEntries(STAT_KEYS.map((key) => [key, [-10, 10]]));
-        effects = Object.fromEntries(STAT_KEYS.map((key) => {
-          const value = Number(aiResult.effects?.[key]);
-          if (!Number.isInteger(value)) throw new GameRuleError('AI_INVALID_RESPONSE', `AI returned an invalid ${key} effect.`, 502);
-          return [key, Math.max(ranges[key][0], Math.min(ranges[key][1], value))];
-        }));
-        if (typeof aiResult.outcome !== 'string' || !aiResult.outcome.trim()) throw new GameRuleError('AI_INVALID_RESPONSE', 'AI returned no outcome.', 502);
-        outcome = aiResult.outcome.trim();
-        effects.money = Math.max(-numeric(snapshot.state.money), effects.money);
-        choice = { id: 'custom-decision', label: customDecision, description: outcome, outcome, requirements: {}, effects, tags: aiResult.tags || [] };
+        choice = { id: 'custom-decision', label: customDecision, description: outcome, outcome, requirements: {}, effects, tags: [] };
         storedChoices = [...choices, choice];
       } else {
-        choice = choices.find((item) => item.id === choiceId);
+        const originalChoice = choices.find((item) => item.id === choiceId);
+        choice = originalChoice ? { ...originalChoice, effects, outcome, tags: originalChoice.tags || [] } : null;
         if (!choice) throw new GameRuleError('INVALID_CHOICE', 'Unknown choiceId.');
         assertChoiceAvailable(game.state, choice);
-        effects = choice.effects || {};
-        outcome = choice.outcome || choice.description || choice.label;
+        storedChoices = choices.map((item) => item.id === choiceId ? { ...item, effects, outcome } : item);
       }
 
       const before = plainStats(game.state);
@@ -179,7 +181,7 @@ export function createGameService({ repository = gameRepository, random = Math.r
       await repository.saveState(client, gameId, progress.state, progress.academicYear);
       await repository.resolveEvent(client, eventId, choice.id, changes, {
         choices: storedChoices, outcome, statsBefore: before, statsAfter: plainStats(progress.state),
-        successful: choice.successful ?? (event.event_type === 'ADVANCED' ? !/婉拒|專注完成原主修/.test(choice.label) : null), requestId
+        successful: event.event_type === 'ADVANCED' ? aiResult.successful : null, requestId
       });
       const updatedGame = serializeGame(await repository.load(client, gameId));
       const resolvedEvent = updatedGame.events.find((item) => item.id === eventId);

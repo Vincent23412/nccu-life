@@ -23,6 +23,18 @@
 { "success": false, "error": { "code": "GAME_NOT_FOUND", "message": "Game not found" } }
 ```
 
+## Session 風格遊戲流程
+
+如果前端偏好使用單一 `session_id` 串接流程，可使用以下四個 POST API：
+
+1. `POST /generate-background` 建立遊戲 session 與角色初始資料。
+2. `POST /generate-story` 以 `session_id` 取得目前已保存的事件。
+3. `POST /resolve-event` 提交選擇，更新數值並取得這題結果。
+4. 重複第 2、3 步；完成遊戲後呼叫 `POST /generate-result` 取得畢業結局。
+
+這是現有 `/games` API 的 session 風格介面。遊戲資料仍保存在 PostgreSQL，事件來自建檔時抽選的固定排程；重複呼叫 `/generate-story` 不會重新抽題。原有 `/games` 路由保持可用。
+目前測試前端建立遊戲、載入目前事件、提交固定／自訂選擇及畢業時都會呼叫這組 session API；存檔列表與刪除仍使用 `/games` 路由。所有選項都由 AI 產生實際結果與六項屬性變化，固定選項只描述玩家採取的行動。
+
 ## 遊戲資料
 
 `GET /games/:gameId` 會回傳完整遊戲物件。建立與列表端點在適用時會使用相同欄位名稱。
@@ -104,10 +116,69 @@
 | GET | `/games/{gameId}/events` | 200 | 依建立時間由新到舊取得事件紀錄 |
 | GET | `/games/{gameId}/events/current` | 200 | 取得目前事件；沒有事件時回傳 `null` |
 | POST | `/games/{gameId}/events/{eventId}/choices` | 200 | 選擇固定事件選項或提交自訂決定 |
+| POST | `/generate-background` | 201 | 建立 session，回傳 `session_id` 與角色背景 |
+| POST | `/generate-story` | 200 | 依 session 讀取目前待處理事件 |
+| POST | `/resolve-event` | 200 | 將固定選項或自訂決策交由 AI 結算，回傳結果及狀態變化 |
+| POST | `/generate-result` | 200 / 409 | 取得畢業結局；未畢業時回傳 `GRADUATION_PENDING` |
 
 路徑參數 `gameId` 必須是 UUID。格式錯誤會回傳 `400 INVALID_GAME_ID`；格式正確但存檔不存在則回傳 `404 GAME_NOT_FOUND`。
 
 ## 端點詳細說明
+
+### Session 風格 API
+
+成功回應沿用本專案通用格式 `{ "success": true, "data": ... }`。`session_id` 就是既有的 `gameId` UUID。`knowledge_base_id` 不需要由 client 傳入，RAG 使用後端設定；圖片生成尚未實作，因此 `image` 固定為 `null`。
+
+#### `POST /generate-background`
+
+建立遊戲，並回傳 session ID、政大校園背景、玩家身分與初始進度。完整 20 個主線事件會在建立時抽選並保存。
+
+```json
+{ "player_name": "小明", "department": "政治系", "academic_year": 1 }
+```
+
+`player_name` 必填；`department` 預設為 `未選擇`；`academic_year` 預設為 1，範圍為 1–4。也接受既有前端欄位 `playerName`、`academicYear`。
+
+#### `POST /generate-story`
+
+請求：`{ "session_id": "<UUID>" }`。回應含 `event_id`、`event_type`、`title`、`event_description`、`options` 和 `game_progress`。`options[].option_id` 可直接傳給 `/resolve-event`。重複呼叫會回傳同一待處理事件。沒有待處理事件時回傳 `event: null`；若已畢業則 `should_generate_result` 為 `true`。
+
+#### `POST /resolve-event`
+
+```json
+{
+  "session_id": "<UUID>",
+  "event": { "event_id": "<目前事件 UUID>" },
+  "selected_option": "wait-for-shuttle"
+}
+```
+
+`selected_option` 可填回傳的 option ID 或選項標籤；自訂文字長度為 3–280 字。固定選項與自訂文字都會交給 AI，依事件、目前數值、歷史選擇及可取得的 RAG Context 產生結果與效果，因此此 API 必須啟用 AI。可帶 `Idempotency-Key`。回應包含 `event_outcome`、`updated_player_state`、`stat_changes`、`current_summary` 和更新後的 `game_progress`。客戶端先呈現結果，再呼叫 `/generate-story` 取得下一題。
+
+#### `POST /generate-result`
+
+請求：`{ "session_id": "<UUID>" }`。遊戲畢業後回傳 `summary`、`final_scores`、`achievements`、`key_decisions`、`ending_type` 及 `ending_title`，內容取自已保存的結算，不會重新呼叫 AI。尚未畢業時回傳 `409 GRADUATION_PENDING`。
+
+curl 範例：
+
+```sh
+curl -sS -X POST http://localhost:8080/api/generate-background \
+  -H 'Content-Type: application/json' \
+  -d '{"player_name":"小明","department":"政治系","academic_year":1}'
+
+SESSION_ID='貼上 session_id'
+curl -sS -X POST http://localhost:8080/api/generate-story \
+  -H 'Content-Type: application/json' -d "{\"session_id\":\"${SESSION_ID}\"}"
+
+# 使用上一步回傳的 event_id 與 option_id
+curl -sS -X POST http://localhost:8080/api/resolve-event \
+  -H 'Content-Type: application/json' -H 'Idempotency-Key: turn-1' \
+  -d "{\"session_id\":\"${SESSION_ID}\",\"event\":{\"event_id\":\"<EVENT_ID>\"},\"selected_option\":\"<OPTION_ID>\"}"
+
+# 完成所有主線與額外事件後
+curl -sS -X POST http://localhost:8080/api/generate-result \
+  -H 'Content-Type: application/json' -d "{\"session_id\":\"${SESSION_ID}\"}"
+```
 
 ### `GET /health`
 
@@ -185,7 +256,7 @@ curl -sS -X POST "http://localhost:8080/api/games/${GAME_ID}/narrative" \
 
 ### `POST /games/{gameId}/events/{eventId}/choices`
 
-以固定選項或自訂文字解決待處理事件。AI 會參考事件、六項核心數值、歷史選擇與可取得的 RAG Context，產生 `outcome` 及六項數值變化。Backend 會驗證並將每項效果限制在 ±10，再套用 0–200 邊界；金錢不得低於 0。AI 呼叫在交易外執行，回應後後端鎖定遊戲並重新驗證版本與事件狀態，再以單一交易儲存結果。解決事件不推進日曆。固定與自訂選擇都可提供 `Idempotency-Key`，重試時回放原結果。
+以固定選項或自訂文字解決待處理事件。**兩種決策都會呼叫 AI**；事件選項只提供玩家行動方向，AI 依事件、六項核心數值、歷史選擇與可取得的 RAG Context 生成實際 `outcome`、進階事件成功狀態及六項數值變化，不套用選項檔案中的預設數值效果。Backend 會驗證並將每項效果限制在 ±10，再套用 0–200 邊界；金錢不得低於 0。AI 呼叫在交易外執行，回應後後端鎖定遊戲並重新驗證版本與事件狀態，再以單一交易儲存結果。解決事件不推進日曆。固定與自訂選擇都可提供 `Idempotency-Key`，重試時回放原結果。AI 未啟用或未設定金鑰時，事件選擇會回傳 AI 設定錯誤，不會退回固定結果。
 
 固定選項請求：
 
@@ -212,7 +283,7 @@ curl -sS -X POST "http://localhost:8080/api/games/${GAME_ID}/narrative" \
 - `404 EVENT_NOT_FOUND`：此事件不屬於該遊戲。
 - `404 GAME_NOT_FOUND`：遊戲不存在。
 - `409 EVENT_ALREADY_RESOLVED`：事件已解決，不能再次選擇。
-- `503 AI_DISABLED` / `AI_NOT_CONFIGURED`：自訂決定需要已啟用且完成設定的 AI 服務。
+- `503 AI_DISABLED` / `AI_NOT_CONFIGURED`：事件選擇需要已啟用且完成設定的 AI 服務。
 - `502 AI_INVALID_RESPONSE`：AI 回傳的自訂決定結果無法使用。
 
 ## 錯誤代碼

@@ -102,7 +102,7 @@ docker compose exec backend npm run seed:embeddings
 
 端點、請求格式、回應範例與錯誤碼請參考 [API 文件](docs/api.md)及 [OpenAPI 規格](docs/openapi.yaml)。遊戲建立、行動與事件選擇會保存到 PostgreSQL。行動 API 可使用 `Idempotency-Key` 避免重試時重複執行。目前沒有實作使用者驗證。
 
-主線以固定 20 個 `MAIN` 事件回合推進；額外 `ADVANCED`／`RANDOM` 事件不計入主線。完成主線後自動保存畢業評級與稱號。舊 Action API 保留相容路徑但不再推進遊戲。AI 旁白呼叫 `POST /api/games/{gameId}/narrative`，自訂決策則由事件選擇 API 使用結構化 AI 結果。
+主線以固定 20 個 `MAIN` 事件回合推進；額外 `ADVANCED`／`RANDOM` 事件不計入主線。完成主線後自動保存畢業評級與稱號。舊 Action API 保留相容路徑但不再推進遊戲。AI 旁白呼叫 `POST /api/games/{gameId}/narrative`；所有事件選擇（預設選項與自訂決策）都由 AI 依當下狀態產生結果及數值變化。
 
 執行遊戲規則測試：
 

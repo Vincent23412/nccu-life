@@ -14,6 +14,21 @@ let actionError = '';
 let latestChanges = null;
 let currentGame = null;
 let aiNarrative = null;
+let turnResult = null;
+
+function resultStorageKey(gameId) {
+  return `turnResult:${gameId}`;
+}
+
+function saveTurnResult(gameId, result) {
+  turnResult = { ...result, gameId };
+  localStorage.setItem(resultStorageKey(gameId), JSON.stringify(turnResult));
+}
+
+function clearTurnResult(gameId) {
+  localStorage.removeItem(resultStorageKey(gameId));
+  turnResult = null;
+}
 
 function esc(value = '') {
   return String(value).replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
@@ -36,15 +51,22 @@ function eventMarkup(event) {
   return `<article class="story ${event.status === 'pending' ? 'story-pending' : ''}"><div class="eyebrow">${event.status === 'pending' ? 'EVENT · 待處理' : esc(event.category || 'STORY')}</div><h3>${esc(event.title)}</h3><p>${esc(event.description)}</p>${selectedChoice ? `<div class="selected-choice"><b>你的決定：${esc(selectedChoice.label)}</b><p>${esc(selectedChoice.description)}</p></div>` : event.status === 'resolved' && event.choiceId ? `<small class="muted-light">已選擇：${esc(event.choiceId)}</small>` : ''}</article>`;
 }
 
+function resultMarkup(result) {
+  const event = result.event;
+  if (!event) return '';
+  const selected = result.choice?.label || event.choices?.find((choice) => choice.id === event.choiceId)?.label || '自訂決定';
+  const nextLabel = result.game?.state?.gameStatus === 'graduated' ? '查看畢業結算' : '進入下一個事件';
+  return `<article class="turn-result"><div class="eyebrow">${esc(event.type || 'EVENT')} · AI 判定結果</div><h3>${esc(event.title)}</h3><p class="result-choice">你的決定：${esc(selected)}</p><p class="result-outcome">${esc(result.choice?.description || event.outcome || '你的選擇已記錄。')}</p>${renderChanges(result.changes)}<button id="continue-next" class="primary">${nextLabel}　→</button></article>`;
+}
+
 function renderGame(game) {
   currentGame = game;
   start.hidden = true;
   screen.hidden = false;
   const { state, player } = game;
   const current = game.pendingEvent || game.currentEvent;
-  const weekday = days[state.day - 1] || `第 ${state.day} 日`;
-  const actions = game.availableActions || [];
   const pending = game.pendingEvent;
+  const visibleResult = turnResult?.gameId === game.gameId ? turnResult : null;
   const actionContent = game.state.gameStatus === 'graduated'
     ? `<article class="story"><div class="eyebrow">畢業結算</div><h3>${esc(game.state.graduationResult?.rating || '已完成大學旅程')}</h3><p>綜合評分 ${esc(game.state.graduationResult?.score ?? '—')} 分</p><p>${(game.state.graduationResult?.titles || []).map((title) => esc(title.title)).join(' · ') || '這段旅程留下了屬於你的回憶。'}</p></article>`
     : pending ? '<p class="muted">請處理目前事件，完成後會自動進入下一個主線事件。</p>'
@@ -56,7 +78,7 @@ function renderGame(game) {
     ? `<form id="custom-decision-form" class="custom-decision"><label for="custom-decision-input">自己決定怎麼做</label><textarea id="custom-decision-input" name="customDecision" rows="3" minlength="3" maxlength="280" required placeholder="描述你想採取的做法，AI 會依事件與目前狀態判斷結果（3–280 字）"></textarea><button class="primary" type="submit" ${busy ? 'disabled' : ''}>提交自訂決定</button></form>`
     : '';
   const historyItems = (game.actionHistory || []).slice(0, 8).map((item) => `<article class="history-item"><b>${esc(item.actionName)}</b><span>${esc(item.periodBefore)} → ${esc(item.periodAfter)}</span></article>`).join('');
-  const eventItems = (game.events || []).filter((item) => item.status === 'resolved' || item.status === 'pending').slice(0, 8).map((item) => `<article class="history-item"><b>${esc(item.title)}</b><span>${item.type === 'MAIN' ? `主線 ${item.eventIndex || ''}` : esc(item.type)} · ${item.status === 'pending' ? '待處理' : '已完成'}</span></article>`).join('');
+  const eventItems = (game.events || []).filter((item) => item.status === 'resolved' || (!visibleResult && item.status === 'pending')).slice(0, 8).map((item) => `<article class="history-item"><b>${esc(item.title)}</b><span>${item.type === 'MAIN' ? `主線 ${item.eventIndex || ''}` : esc(item.type)} · ${item.status === 'pending' ? '待處理' : '已完成'}</span></article>`).join('');
 
   screen.innerHTML = `
     <div class="game-top">
@@ -64,12 +86,11 @@ function renderGame(game) {
       <div class="game-controls"><button id="generate-narrative" class="quiet" ${busy ? 'disabled' : ''}>AI 校園旁白</button><button id="refresh-game" class="quiet" ${busy ? 'disabled' : ''}>更新狀態</button><button id="delete-game" class="danger-quiet" ${busy ? 'disabled' : ''}>刪除存檔</button></div>
     </div>
     <div class="stats">${Object.entries(labels).map(([key, label]) => `<div class="stat"><span>${label}</span><b>${esc(state[key])} / 200</b></div>`).join('')}</div>
-    ${renderChanges(latestChanges)}
-    ${eventMarkup(current)}
+    ${visibleResult ? resultMarkup(visibleResult) : `${renderChanges(latestChanges)}${eventMarkup(current)}`}
     ${aiNarrative ? `<article class="ai-narrative"><div class="eyebrow">${esc(aiNarrative.provider)} · ${esc(aiNarrative.model)} · RAG ${esc(aiNarrative.ragChunks || 0)} 段</div><p>${esc(aiNarrative.text)}</p></article>` : ''}
     ${actionError ? `<p class="error action-error">${esc(actionError)}</p>` : ''}
     <div class="columns">
-      <section class="panel"><h3>${pending ? '選擇如何回應' : game.state.gameStatus === 'graduated' ? '大學旅程完成' : '等待下一個事件'}</h3>${pending ? `${choiceContent}${customDecisionContent}` : actionContent}</section>
+      <section class="panel"><h3>${visibleResult ? '回合已記錄' : pending ? '選擇如何回應' : game.state.gameStatus === 'graduated' ? '大學旅程完成' : '等待下一個事件'}</h3>${visibleResult ? '<p class="muted">這題的選擇和數值變化都已保存。按上方按鈕繼續。</p>' : pending ? `${choiceContent}${customDecisionContent}` : actionContent}</section>
       <section class="panel"><div class="section-heading"><h3>最近發生</h3><button id="back-home" class="quiet" ${busy ? 'disabled' : ''}>存檔列表</button></div><div class="history">${eventItems || '<p class="muted">目前還沒有事件紀錄。</p>'}</div><h3 class="subheading">行動紀錄</h3><div class="history">${historyItems || '<p class="muted">今天還沒有執行行動。</p>'}</div></section>
     </div>
     <p class="muted note">主線事件依四年八學期順序進行。進度與事件選擇已儲存於 PostgreSQL；進階／隨機事件不計入主線事件數。</p>`;
@@ -78,6 +99,12 @@ function renderGame(game) {
   document.querySelector('#generate-narrative').onclick = () => generateNarrative(game.gameId);
   document.querySelector('#delete-game').onclick = () => deleteGame(game.gameId);
   document.querySelector('#back-home').onclick = showStart;
+  const continueNext = () => {
+    clearTurnResult(game.gameId);
+    latestChanges = null;
+    renderGame(currentGame);
+  };
+  screen.querySelector('#continue-next')?.addEventListener('click', continueNext);
   screen.querySelectorAll('[data-action]').forEach((button) => {
     button.onclick = () => runAction(game.gameId, button.dataset.action);
   });
@@ -102,6 +129,12 @@ async function loadGame(id) {
   try {
     game = await api.getGame(id);
     localStorage.setItem('gameId', game.gameId);
+    const savedTurnResult = localStorage.getItem(resultStorageKey(id));
+    if (savedTurnResult) {
+      const parsedResult = JSON.parse(savedTurnResult);
+      if (parsedResult.game?.version === game.version) turnResult = parsedResult;
+      else clearTurnResult(id);
+    } else if (turnResult?.gameId !== id) turnResult = null;
   } catch (error) {
     localStorage.removeItem('gameId');
     showStart();
@@ -150,25 +183,32 @@ async function runAction(gameId, actionId) {
 
 async function chooseEvent(gameId, eventId, choiceId) {
   let updatedGame = null;
+  let resolved = null;
   await withBusy(async () => {
     const result = await api.choose(gameId, eventId, choiceId);
     latestChanges = result.changes;
     updatedGame = result.game;
+    resolved = result;
   });
   if (!updatedGame) {
     const message = actionError;
     try { updatedGame = await api.getGame(gameId); } catch {}
     actionError = message;
   }
-  if (updatedGame) renderGame(updatedGame);
+  if (updatedGame) {
+    if (resolved) saveTurnResult(gameId, resolved);
+    renderGame(updatedGame);
+  }
 }
 
 async function submitCustomDecision(gameId, eventId, customDecision) {
   let updatedGame = null;
+  let resolved = null;
   await withBusy(async () => {
     const result = await api.chooseCustom(gameId, eventId, customDecision);
     latestChanges = result.changes;
     updatedGame = result.game;
+    resolved = result;
   }, 'AI 正在判斷你的決定…');
   if (!updatedGame) {
     const message = actionError;
@@ -176,6 +216,7 @@ async function submitCustomDecision(gameId, eventId, customDecision) {
     actionError = message;
   }
   if (updatedGame) {
+    if (resolved) saveTurnResult(gameId, resolved);
     renderGame(updatedGame);
     if (actionError && updatedGame.pendingEvent?.id === eventId) {
       const input = screen.querySelector('#custom-decision-input');
@@ -195,6 +236,7 @@ async function deleteGame(gameId) {
   await withBusy(async () => {
     await api.deleteGame(gameId);
     localStorage.removeItem('gameId');
+    clearTurnResult(gameId);
     latestChanges = null;
     showStart();
     await loadSavedGames();
@@ -235,6 +277,7 @@ form.addEventListener('submit', async (event) => {
     localStorage.setItem('gameId', game.gameId);
     latestChanges = null;
     aiNarrative = null;
+    clearTurnResult(game.gameId);
     busy = false;
     renderGame(game);
   } catch (error) {
